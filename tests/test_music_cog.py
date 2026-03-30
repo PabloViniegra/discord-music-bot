@@ -1,0 +1,1313 @@
+"""Tests for music commands cog."""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import discord
+import pytest
+from discord.errors import ConnectionClosed
+from discord.ext import commands
+
+from bot.music_cog import MusicCog
+from bot.queue_manager import Song
+
+
+@pytest.fixture
+def mock_bot() -> MagicMock:
+    """Create a mock bot instance.
+
+    Returns:
+        Mock bot instance
+    """
+    from discord.ext import commands
+
+    bot = MagicMock(spec=commands.Bot)
+    bot.loop = MagicMock()
+    return bot
+
+
+@pytest.fixture
+def mock_guild() -> MagicMock:
+    """Create a mock guild instance.
+
+    Returns:
+        Mock guild instance
+    """
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 123456
+    return guild
+
+
+@pytest.fixture
+def mock_author() -> MagicMock:
+    """Create a mock author instance.
+
+    Returns:
+        Mock author instance
+    """
+    author = MagicMock(spec=discord.Member)
+    author.voice = MagicMock()
+    voice_channel = MagicMock(spec=discord.VoiceChannel)
+    voice_channel.name = "Test Voice Channel"
+    voice_channel.connect = AsyncMock()
+    author.voice.channel = voice_channel
+    return author
+
+
+@pytest.fixture
+def mock_voice_client() -> MagicMock:
+    """Create a mock voice client instance.
+
+    Returns:
+        Mock voice client instance
+    """
+    voice_client = MagicMock(spec=discord.VoiceClient)
+    voice_client.is_playing = MagicMock(return_value=False)
+    voice_client.is_paused = MagicMock(return_value=False)
+    voice_client.channel = MagicMock()
+    return voice_client
+
+
+@pytest.fixture
+def mock_ctx(
+    mock_bot: MagicMock, mock_guild: MagicMock, mock_author: MagicMock
+) -> MagicMock:
+    """Create a mock command context.
+
+    Args:
+        mock_bot: Bot fixture
+        mock_guild: Guild fixture
+        mock_author: Author fixture
+
+    Returns:
+        Mock context instance
+    """
+    ctx = MagicMock(spec=commands.Context)
+    ctx.bot = mock_bot
+    ctx.guild = mock_guild
+    ctx.author = mock_author
+    ctx.voice_client = None
+    ctx.send = AsyncMock()
+    return ctx
+
+
+@pytest.fixture
+def sample_video_info() -> dict:
+    """Create sample video info for testing.
+
+    Returns:
+        Sample video info dictionary
+    """
+    return {
+        "title": "Test Song",
+        "url": "https://youtube.com/watch?v=test",
+        "audio_url": "https://example.com/audio.m4a",
+        "duration": 180,
+        "thumbnail": "https://example.com/thumb.jpg",
+        "uploader": "Test Channel",
+    }
+
+
+@pytest.fixture
+def sample_song() -> Song:
+    """Create a sample song for testing.
+
+    Returns:
+        Sample song instance
+    """
+    return Song(
+        title="Test Song",
+        url="https://youtube.com/watch?v=test",
+        audio_url="https://example.com/audio.m4a",
+        duration=180,
+        thumbnail="https://example.com/thumb.jpg",
+        uploader="Test Channel",
+        requester="TestUser#1234",
+    )
+
+
+@pytest.fixture
+def music_cog(mock_bot: MagicMock) -> MusicCog:
+    """Create a MusicCog instance for testing.
+
+    Args:
+        mock_bot: Bot fixture
+
+    Returns:
+        MusicCog instance
+    """
+    cog = MusicCog(mock_bot)
+    # Ensure clean state for each test
+    cog.queue_manager._queues = {}
+    return cog
+
+
+class TestMusicCogInitialization:
+    """Tests for MusicCog initialization."""
+
+    def test_music_cog_initialization(self, music_cog: MusicCog) -> None:
+        """Test MusicCog initialization."""
+        assert music_cog.bot is not None
+        assert music_cog.queue_manager is not None
+        assert music_cog.youtube_client is not None
+
+
+class TestEnsureVoice:
+    """Tests for _ensure_voice method."""
+
+    @pytest.mark.asyncio
+    async def test_ensure_voice_user_not_in_voice(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test _ensure_voice when user is not in voice channel."""
+        mock_ctx.author.voice = None
+
+        result = await music_cog._ensure_voice(mock_ctx)
+
+        assert result is None
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_ensure_voice_bot_already_connected_same_channel(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test _ensure_voice when bot is already in same channel."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.channel = mock_ctx.author.voice.channel
+
+        result = await music_cog._ensure_voice(mock_ctx)
+
+        assert result == mock_voice_client
+        mock_ctx.send.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_ensure_voice_bot_in_different_channel(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test _ensure_voice when bot is in a different channel."""
+        other_channel = MagicMock(spec=discord.VoiceChannel)
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.channel = other_channel
+
+        result = await music_cog._ensure_voice(mock_ctx)
+
+        assert result is None
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_ensure_voice_connects_successfully(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test _ensure_voice connects successfully."""
+        mock_ctx.voice_client = None
+        mock_author = MagicMock(spec=discord.Member)
+        mock_author.voice.channel = MagicMock(spec=discord.VoiceChannel)
+        mock_author.voice.channel.connect = AsyncMock(return_value=mock_voice_client)
+        mock_ctx.author = mock_author
+
+        result = await music_cog._ensure_voice(mock_ctx)
+
+        assert result == mock_voice_client
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify connection message
+        assert (
+            "conectado" in sent_message.lower()
+            or "entrando" in sent_message.lower()
+            or "aquí estoy" in sent_message.lower()
+            or "dale" in sent_message.lower()
+            or "ya estoy" in sent_message.lower()
+        )
+
+    @pytest.mark.asyncio
+    async def test_ensure_voice_handles_4017_e2ee_required(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test _ensure_voice handles voice close code 4017 with friendly message."""
+        mock_ctx.voice_client = None
+
+        mock_author = MagicMock(spec=discord.Member)
+        mock_author.voice = MagicMock()
+        mock_author.voice.channel = MagicMock(spec=discord.VoiceChannel)
+
+        ws = MagicMock()
+        ws.close_code = 4017
+        close_error = ConnectionClosed(ws, shard_id=None, code=4017)
+        mock_author.voice.channel.connect = AsyncMock(side_effect=close_error)
+        mock_ctx.author = mock_author
+
+        result = await music_cog._ensure_voice(mock_ctx)
+
+        assert result is None
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args).lower()
+        assert "e2ee" in sent_message or "dave" in sent_message
+        mock_author.voice.channel.connect.assert_awaited_once_with(
+            reconnect=False, timeout=30.0
+        )
+
+    @pytest.mark.asyncio
+    async def test_ensure_voice_survives_user_leaving_during_connect(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test _ensure_voice does not crash if author voice changes mid-connect."""
+        mock_ctx.voice_client = None
+
+        mock_author = MagicMock(spec=discord.Member)
+        voice_state = MagicMock()
+        voice_channel = MagicMock(spec=discord.VoiceChannel)
+
+        async def connect_and_clear_voice(*args, **kwargs):
+            del args, kwargs
+            mock_author.voice = None
+            return mock_voice_client
+
+        voice_channel.connect = AsyncMock(side_effect=connect_and_clear_voice)
+        voice_state.channel = voice_channel
+        mock_author.voice = voice_state
+        mock_ctx.author = mock_author
+
+        result = await music_cog._ensure_voice(mock_ctx)
+
+        assert result == mock_voice_client
+        mock_ctx.send.assert_called_once()
+
+
+class TestPauseCommand:
+    """Tests for pause command."""
+
+    @pytest.mark.asyncio
+    async def test_pause_no_voice_client(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test pause when bot is not connected."""
+        mock_ctx.voice_client = None
+
+        await music_cog.pause.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_pause_already_paused(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test pause when already paused."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=True)
+
+        await music_cog.pause.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_pause_nothing_playing(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test pause when nothing is playing."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=False)
+        mock_voice_client.is_playing = MagicMock(return_value=False)
+
+        await music_cog.pause.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_pause_success(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test successful pause."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=False)
+        mock_voice_client.is_playing = MagicMock(return_value=True)
+
+        await music_cog.pause.callback(music_cog, mock_ctx)
+
+        mock_voice_client.pause.assert_called_once()
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify pause emoji in message
+        assert "⏸️" in sent_message
+
+
+class TestResumeCommand:
+    """Tests for resume command."""
+
+    @pytest.mark.asyncio
+    async def test_resume_no_voice_client(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test resume when bot is not connected."""
+        mock_ctx.voice_client = None
+
+        await music_cog.resume.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_resume_not_paused(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test resume when not paused."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=False)
+
+        await music_cog.resume.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_resume_success(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test successful resume."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=True)
+
+        await music_cog.resume.callback(music_cog, mock_ctx)
+
+        mock_voice_client.resume.assert_called_once()
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify resume emoji in message
+        assert "▶️" in sent_message
+
+
+class TestSkipCommand:
+    """Tests for skip command."""
+
+    @pytest.mark.asyncio
+    async def test_skip_no_voice_client(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test skip when bot is not connected."""
+        mock_ctx.voice_client = None
+
+        await music_cog.skip.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_skip_nothing_playing(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test skip when nothing is playing."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=False)
+        mock_voice_client.is_playing = MagicMock(return_value=False)
+
+        await music_cog.skip.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_skip_success(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test successful skip."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=False)
+        mock_voice_client.is_playing = MagicMock(return_value=True)
+
+        await music_cog.skip.callback(music_cog, mock_ctx)
+
+        mock_voice_client.stop.assert_called_once()
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify skip emoji in message
+        assert "⏭️" in sent_message
+
+
+class TestStopCommand:
+    """Tests for stop command."""
+
+    @pytest.mark.asyncio
+    async def test_stop_no_voice_client(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test stop when bot is not connected."""
+        mock_ctx.voice_client = None
+
+        await music_cog.stop.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_stop_success(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test successful stop."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_paused = MagicMock(return_value=True)
+
+        await music_cog.stop.callback(music_cog, mock_ctx)
+
+        mock_voice_client.stop.assert_called_once()
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify stop emoji in message
+        assert "⏹️" in sent_message
+
+
+class TestStopCommandClearsQueue:
+    """Tests for stop command clearing queue."""
+
+    @pytest.mark.asyncio
+    async def test_stop_clears_queue(
+        self,
+        music_cog: MusicCog,
+        mock_ctx: MagicMock,
+        mock_voice_client: MagicMock,
+        sample_song: Song,
+    ) -> None:
+        """Test stop clears the queue."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_playing = MagicMock(return_value=True)
+
+        # Add song to queue
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        queue.add(sample_song)
+
+        await music_cog.stop.callback(music_cog, mock_ctx)
+
+        # Queue should be empty
+        assert queue.is_empty is True
+
+
+class TestQueueCommand:
+    """Tests for queue command."""
+
+    @pytest.mark.asyncio
+    async def test_queue_empty(self, music_cog: MusicCog, mock_ctx: MagicMock) -> None:
+        """Test queue when empty."""
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Ensure queue is empty
+        queue._queue.clear()
+
+        await music_cog.queue.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify empty queue message
+        assert (
+            "cola limpia" in sent_message.lower()
+            or "vacía" in sent_message.lower()
+            or "no hay" in sent_message.lower()
+        )
+
+    @pytest.mark.asyncio
+    async def test_queue_with_current_song(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
+    ) -> None:
+        """Test queue with current song."""
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        queue.add(sample_song)
+
+        await music_cog.queue.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        # Verify embed was sent
+        call_args = mock_ctx.send.call_args
+        assert "embed" in call_args[1]
+
+
+class TestNowPlayingCommand:
+    """Tests for nowplaying command."""
+
+    @pytest.mark.asyncio
+    async def test_nowplaying_nothing_playing(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test nowplaying when nothing is playing."""
+        # No current song
+
+        await music_cog.nowplaying.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_nowplaying_with_song(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
+    ) -> None:
+        """Test nowplaying with song playing."""
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        queue.add(sample_song)
+        queue.next()  # Set as current
+
+        await music_cog.nowplaying.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        call_args = mock_ctx.send.call_args
+        assert "embed" in call_args[1]
+
+
+class TestDisconnectCommand:
+    """Tests for disconnect command."""
+
+    @pytest.mark.asyncio
+    async def test_disconnect_not_connected(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test disconnect when bot is not connected."""
+        mock_ctx.voice_client = None
+
+        await music_cog.disconnect.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_disconnect_success(
+        self,
+        music_cog: MusicCog,
+        mock_ctx: MagicMock,
+        mock_voice_client: MagicMock,
+        sample_song: Song,
+    ) -> None:
+        """Test successful disconnect."""
+        mock_ctx.voice_client = mock_voice_client
+
+        # Add song to queue
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        queue.add(sample_song)
+
+        await music_cog.disconnect.callback(music_cog, mock_ctx)
+
+        mock_voice_client.disconnect.assert_called_once_with(force=False)
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify disconnect message (any variation)
+        assert any(
+            word in sent_message.lower()
+            for word in ["chao", "adiós", "hasta", "nos vemos"]
+        )
+
+    @pytest.mark.asyncio
+    async def test_disconnect_clears_queue(
+        self,
+        music_cog: MusicCog,
+        mock_ctx: MagicMock,
+        mock_voice_client: MagicMock,
+        sample_song: Song,
+    ) -> None:
+        """Test disconnect clears the queue."""
+        mock_ctx.voice_client = mock_voice_client
+
+        # Add song to queue
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        queue.add(sample_song)
+
+        await music_cog.disconnect.callback(music_cog, mock_ctx)
+
+        # Queue should be empty
+        assert queue.is_empty is True
+
+
+class TestPlayCommand:
+    """Tests for play command."""
+
+    @pytest.mark.asyncio
+    async def test_play_user_not_in_voice(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test play when user is not in voice channel."""
+        mock_ctx.author.voice = None
+
+        await music_cog.play.callback(music_cog, mock_ctx, query="test song")
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_play_video_not_found(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test play when video is not found."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_playing = MagicMock(return_value=False)
+        music_cog.youtube_client.extract_info = AsyncMock(return_value=None)
+
+        await music_cog.play.callback(music_cog, mock_ctx, query="invalid query")
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+    @pytest.mark.asyncio
+    async def test_play_success_first_song(
+        self,
+        music_cog: MusicCog,
+        mock_ctx: MagicMock,
+        mock_voice_client: MagicMock,
+        sample_video_info: dict,
+    ) -> None:
+        """Test successful play when queue is empty."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_playing.return_value = False
+        mock_voice_client.is_paused.return_value = False
+        music_cog.youtube_client.extract_info = AsyncMock(
+            return_value=sample_video_info
+        )
+
+        # Mock _ensure_voice to return voice client
+        music_cog._ensure_voice = AsyncMock(return_value=mock_voice_client)
+
+        with patch("bot.music_cog.asyncio.run_coroutine_threadsafe") as mock_run:
+            await music_cog.play.callback(music_cog, mock_ctx, query="test song")
+
+        # Should add song to queue and start playing (queue becomes empty)
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        assert queue.size == 0
+        assert mock_run.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_play_success_adds_to_queue(
+        self,
+        music_cog: MusicCog,
+        mock_ctx: MagicMock,
+        mock_voice_client: MagicMock,
+        sample_video_info: dict,
+    ) -> None:
+        """Test play adds song to queue when already playing."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_playing.return_value = True
+        music_cog.youtube_client.extract_info = AsyncMock(
+            return_value=sample_video_info
+        )
+
+        # Mock _ensure_voice to return voice client
+        music_cog._ensure_voice = AsyncMock(return_value=mock_voice_client)
+
+        await music_cog.play.callback(music_cog, mock_ctx, query="test song")
+
+        # Should add song to queue
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        assert queue.size == 1
+
+        # Should send queued message with embed
+        assert mock_ctx.send.call_count >= 1
+        call_args = mock_ctx.send.call_args_list[-1]
+        assert "embed" in call_args[1]
+
+
+class TestLoopCommand:
+    """Tests for loop command."""
+
+    @pytest.mark.asyncio
+    async def test_loop_enable(self, music_cog: MusicCog, mock_ctx: MagicMock) -> None:
+        """Test loop command to enable loop."""
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Add a song and make it current
+        from bot.queue_manager import Song as SongClass
+
+        test_song = SongClass(
+            title="Test Song",
+            url="https://youtube.com/test",
+            audio_url="https://example.com/audio.m4a",
+            duration=180,
+            thumbnail="https://example.com/thumb.jpg",
+            uploader="Test Channel",
+            requester="TestUser#1234",
+        )
+        queue.add(test_song)
+        queue.next()
+
+        await music_cog.loop.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify loop enabled message
+        assert (
+            "loop" in sent_message.lower()
+            or "repetir" in sent_message.lower()
+            or "bucle" in sent_message.lower()
+        )
+
+    @pytest.mark.asyncio
+    async def test_loop_disable(self, music_cog: MusicCog, mock_ctx: MagicMock) -> None:
+        """Test loop command to disable loop."""
+        await music_cog.loop.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify loop disabled message
+        assert (
+            "loop" in sent_message.lower()
+            or "repetir" in sent_message.lower()
+            or "bucle" in sent_message.lower()
+        )
+
+
+class TestShuffleCommand:
+    """Tests for shuffle command."""
+
+    @pytest.mark.asyncio
+    async def test_shuffle_success(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test shuffle command with songs in queue."""
+        from bot.queue_manager import Song as SongClass
+
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Add multiple songs
+        for i in range(3):
+            song = SongClass(
+                title=f"Song {i}",
+                url=f"https://youtube.com/test{i}",
+                audio_url=f"https://example.com/audio{i}.m4a",
+                duration=180,
+                thumbnail="https://example.com/thumb.jpg",
+                uploader="Test Channel",
+                requester="TestUser#1234",
+            )
+            queue.add(song)
+
+        await music_cog.shuffle.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify shuffle message
+        assert (
+            "shuffle" in sent_message.lower()
+            or "mezclad" in sent_message.lower()
+            or "orden aleatorio" in sent_message.lower()
+        )
+
+    @pytest.mark.asyncio
+    async def test_shuffle_empty_queue(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test shuffle command with empty queue."""
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Ensure queue is empty
+        queue._queue.clear()
+
+        await music_cog.shuffle.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+
+class TestClearCommand:
+    """Tests for clear command."""
+
+    @pytest.mark.asyncio
+    async def test_clear_success(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test clear command with songs in queue."""
+        from bot.queue_manager import Song as SongClass
+
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Add multiple songs
+        for i in range(3):
+            song = SongClass(
+                title=f"Song {i}",
+                url=f"https://youtube.com/test{i}",
+                audio_url=f"https://example.com/audio{i}.m4a",
+                duration=180,
+                thumbnail="https://example.com/thumb.jpg",
+                uploader="Test Channel",
+                requester="TestUser#1234",
+            )
+            queue.add(song)
+
+        assert queue.size == 3
+
+        await music_cog.clear.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify clear message
+        assert "eliminad" in sent_message.lower() or "borrad" in sent_message.lower()
+
+        # Verify queue is empty
+        assert queue.is_empty is True
+
+    @pytest.mark.asyncio
+    async def test_clear_empty_queue(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test clear command with empty queue."""
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Ensure queue is empty
+        queue._queue.clear()
+
+        await music_cog.clear.callback(music_cog, mock_ctx)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+
+class TestRemoveCommand:
+    """Tests for remove command."""
+
+    @pytest.mark.asyncio
+    async def test_remove_success(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test remove command removing song at specific index."""
+        from bot.queue_manager import Song as SongClass
+
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Add multiple songs
+        for i in range(3):
+            song = SongClass(
+                title=f"Song {i}",
+                url=f"https://youtube.com/test{i}",
+                audio_url=f"https://example.com/audio{i}.m4a",
+                duration=180,
+                thumbnail="https://example.com/thumb.jpg",
+                uploader="Test Channel",
+                requester="TestUser#1234",
+            )
+            queue.add(song)
+
+        assert queue.size == 3
+
+        # Remove song at index 1 (second song)
+        await music_cog.remove.callback(music_cog, mock_ctx, index=2)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify remove message
+        assert (
+            "eliminad" in sent_message.lower()
+            or "borrad" in sent_message.lower()
+            or "removid" in sent_message.lower()
+        )
+        assert "Song 1" in sent_message
+
+        # Verify queue size reduced
+        assert queue.size == 2
+
+    @pytest.mark.asyncio
+    async def test_remove_invalid_index(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test remove command with invalid index."""
+        # Try to remove with invalid index
+        await music_cog.remove.callback(music_cog, mock_ctx, index=99)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error message
+        assert (
+            "cola vacía" in sent_message.lower()
+            or "añade canciones" in sent_message.lower()
+            or "silencio" in sent_message.lower()
+            or "añade música" in sent_message.lower()
+            or "no hay nada" in sent_message.lower()
+            or "no hay canciones" in sent_message.lower()
+        )
+
+    @pytest.mark.asyncio
+    async def test_remove_empty_queue(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test remove command with empty queue."""
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        # Ensure queue is empty
+        queue._queue.clear()
+
+        await music_cog.remove.callback(music_cog, mock_ctx, index=1)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error emoji in message
+        assert "❌" in sent_message
+
+
+class TestSpeedCommand:
+    """Tests for speed command."""
+
+    @pytest.mark.asyncio
+    async def test_speed_valid(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test speed command with valid value."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_playing = MagicMock(return_value=True)
+
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        current_song = Song(
+            title="Current Song",
+            url="https://youtube.com/watch?v=current",
+            audio_url="https://example.com/current.m4a",
+            duration=200,
+            thumbnail="",
+            uploader="Uploader",
+            requester="Requester",
+        )
+        queue._current = current_song
+
+        await music_cog.speed.callback(music_cog, mock_ctx, speed_value=1.5)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify speed change message
+        assert "1.5" in sent_message
+
+        # Verify speed was saved
+        assert music_cog.playback_speeds[mock_ctx.guild.id] == 1.5
+        mock_voice_client.stop.assert_called_once()
+        assert music_cog._pending_speed_restarts[mock_ctx.guild.id] == current_song
+
+    @pytest.mark.asyncio
+    async def test_speed_valid_without_current_song_does_not_stop(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Do not stop playback when queue has no current song."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_playing = MagicMock(return_value=True)
+
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        queue._current = None
+
+        await music_cog.speed.callback(music_cog, mock_ctx, speed_value=1.25)
+
+        mock_voice_client.stop.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_speed_invalid_too_low(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test speed command with value too low."""
+        mock_ctx.voice_client = None
+
+        await music_cog.speed.callback(music_cog, mock_ctx, speed_value=0.1)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error message
+        assert "❌" in sent_message and (
+            "0.25" in sent_message or "2.0" in sent_message
+        )
+
+    @pytest.mark.asyncio
+    async def test_speed_invalid_too_high(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test speed command with value too high."""
+        mock_ctx.voice_client = None
+
+        await music_cog.speed.callback(music_cog, mock_ctx, speed_value=3.0)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error message
+        assert "❌" in sent_message and (
+            "0.25" in sent_message or "2.0" in sent_message
+        )
+
+
+class TestVolumeCommand:
+    """Tests for volume command."""
+
+    @pytest.mark.asyncio
+    async def test_volume_valid(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test volume command with valid value."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.is_playing = MagicMock(return_value=True)
+        # Mock source to test volume application
+        mock_source = MagicMock(spec=discord.PCMVolumeTransformer)
+        mock_voice_client.source = mock_source
+
+        await music_cog.volume.callback(music_cog, mock_ctx, volume_value=150)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify volume change message
+        assert "150" in sent_message
+
+        # Verify volume was saved
+        assert music_cog.volumes[mock_ctx.guild.id] == 150
+
+    @pytest.mark.asyncio
+    async def test_volume_invalid_too_low(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test volume command with value too low."""
+        mock_ctx.voice_client = None
+
+        await music_cog.volume.callback(music_cog, mock_ctx, volume_value=-10)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error message
+        assert "❌" in sent_message and ("0" in sent_message and "200" in sent_message)
+
+    @pytest.mark.asyncio
+    async def test_volume_invalid_too_high(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test volume command with value too high."""
+        mock_ctx.voice_client = None
+
+        await music_cog.volume.callback(music_cog, mock_ctx, volume_value=250)
+
+        mock_ctx.send.assert_called_once()
+        sent_message = str(mock_ctx.send.call_args)
+        # Verify error message
+        assert "❌" in sent_message and ("0" in sent_message and "200" in sent_message)
+
+
+class TestPlayNextMethod:
+    """Tests for _play_next method."""
+
+    def test_play_next_no_voice_client(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test _play_next when voice client is None."""
+        mock_ctx.voice_client = None
+
+        music_cog._play_next(mock_ctx)
+
+        # Should return early without error
+
+    def test_play_next_no_guild(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test _play_next when guild is None."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_ctx.guild = None
+
+        music_cog._play_next(mock_ctx)
+
+        # Should return early without error
+
+    def test_play_next_empty_queue(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, mock_voice_client: MagicMock
+    ) -> None:
+        """Test _play_next when queue is empty."""
+        mock_ctx.voice_client = mock_voice_client
+
+        music_cog._play_next(mock_ctx)
+
+        # Should not start playback
+        mock_voice_client.play.assert_not_called()
+
+    def test_play_next_success(
+        self,
+        music_cog: MusicCog,
+        mock_ctx: MagicMock,
+        mock_voice_client: MagicMock,
+        sample_song: Song,
+    ) -> None:
+        """Test _play_next schedules async playback for next song."""
+
+        mock_ctx.voice_client = mock_voice_client
+        queue = music_cog.queue_manager.get_queue(mock_ctx.guild.id)
+        queue.add(sample_song)
+
+        with patch("bot.music_cog.asyncio.run_coroutine_threadsafe") as mock_run:
+            music_cog._play_next(mock_ctx)
+
+            # Should schedule async playback once
+            mock_run.assert_called_once()
+            # Should set current song
+            assert queue.current == sample_song
+
+
+class TestAfterPlayMethod:
+    """Tests for _after_play callback."""
+
+    def test_after_play_no_error(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test _after_play with no error."""
+        music_cog._play_next = MagicMock()
+
+        music_cog._after_play(mock_ctx, None)
+
+        # Should call _play_next
+        music_cog._play_next.assert_called_once()
+
+    def test_after_play_with_error(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """Test _after_play with playback error."""
+        music_cog._play_next = MagicMock()
+
+        music_cog._after_play(mock_ctx, Exception("Test error"))
+
+        # Should still call _play_next
+        music_cog._play_next.assert_called_once()
+
+    def test_after_play_restarts_pending_speed_song(
+        self, music_cog: MusicCog, mock_ctx: MagicMock
+    ) -> None:
+        """If speed restart is pending, replay same song instead of next queue song."""
+        song = Song(
+            title="Replay Song",
+            url="https://youtube.com/watch?v=replay",
+            audio_url="https://example.com/replay.m4a",
+            duration=180,
+            thumbnail="",
+            uploader="Uploader",
+            requester="Requester",
+        )
+        music_cog._pending_speed_restarts[mock_ctx.guild.id] = song
+        music_cog._play_next = MagicMock()
+
+        with patch("bot.music_cog.asyncio.run_coroutine_threadsafe") as mock_run:
+            music_cog._after_play(mock_ctx, None)
+
+            mock_run.assert_called_once()
+            music_cog._play_next.assert_not_called()
+            assert mock_ctx.guild.id not in music_cog._pending_speed_restarts
+
+
+class TestBuildAudioSource:
+    """Tests for _build_audio_source helper."""
+
+    @pytest.mark.asyncio
+    async def test_build_audio_source_uses_fresh_stream_url(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
+    ) -> None:
+        """Use fresh yt-dlp URL and headers when available."""
+        music_cog.volumes[mock_ctx.guild.id] = 80
+        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(
+            return_value={
+                "audio_url": "https://fresh.example/audio",
+                "http_headers": {"User-Agent": "TestAgent"},
+            }
+        )
+
+        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
+            ffmpeg_source = MagicMock(spec=discord.AudioSource)
+            ffmpeg_source.is_opus.return_value = False
+            mock_ffmpeg.return_value = ffmpeg_source
+
+            source = await music_cog._build_audio_source(sample_song, mock_ctx.guild.id)
+
+            assert source is not None
+            assert isinstance(source, discord.PCMVolumeTransformer)
+            assert source.volume == 0.8
+
+            called_url = mock_ffmpeg.call_args.args[0]
+            called_options = mock_ffmpeg.call_args.kwargs
+            assert called_url == "https://fresh.example/audio"
+            assert "before_options" in called_options
+            assert "options" in called_options
+            assert "User-Agent: TestAgent" in called_options["before_options"]
+
+    @pytest.mark.asyncio
+    async def test_build_audio_source_applies_speed_filter(
+        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
+    ) -> None:
+        """Apply atempo filter when guild speed is not default."""
+        music_cog.playback_speeds[mock_ctx.guild.id] = 1.5
+        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(
+            return_value={
+                "audio_url": "https://fresh.example/audio",
+                "http_headers": {},
+            }
+        )
+
+        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
+            ffmpeg_source = MagicMock(spec=discord.AudioSource)
+            ffmpeg_source.is_opus.return_value = False
+            mock_ffmpeg.return_value = ffmpeg_source
+
+            source = await music_cog._build_audio_source(sample_song, mock_ctx.guild.id)
+
+            assert source is not None
+            called_options = mock_ffmpeg.call_args.kwargs
+            assert "-filter:a atempo=1.5" in called_options["options"]
+
+
+class TestPlaybackSpeedFilters:
+    """Tests for FFmpeg speed filter generation."""
+
+    def test_build_atempo_filter_normal_speed(self, music_cog: MusicCog) -> None:
+        """Normal speed should generate identity atempo."""
+        assert music_cog._build_atempo_filter(1.0) == "atempo=1"
+
+    def test_build_atempo_filter_fast_speed(self, music_cog: MusicCog) -> None:
+        """Speed > 2.0 should be split into valid atempo chain."""
+        assert music_cog._build_atempo_filter(2.0) == "atempo=2"
+
+    def test_build_atempo_filter_slow_speed(self, music_cog: MusicCog) -> None:
+        """Speed < 0.5 should be split into valid atempo chain."""
+        assert music_cog._build_atempo_filter(0.25) == "atempo=0.5,atempo=0.5"
+
+    @pytest.mark.asyncio
+    async def test_build_audio_source_falls_back_to_cached_url(
+        self, music_cog: MusicCog, sample_song: Song
+    ) -> None:
+        """Fallback to song cached URL when fresh lookup fails."""
+        sample_song.audio_url = "https://cached.example/audio"
+        sample_song.http_headers = {"Referer": "https://youtube.com/"}
+
+        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(return_value=None)
+
+        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
+            ffmpeg_source = MagicMock(spec=discord.AudioSource)
+            ffmpeg_source.is_opus.return_value = False
+            mock_ffmpeg.return_value = ffmpeg_source
+
+            source = await music_cog._build_audio_source(sample_song, None)
+
+            assert source is not None
+            called_url = mock_ffmpeg.call_args.args[0]
+            called_options = mock_ffmpeg.call_args.kwargs
+            assert called_url == "https://cached.example/audio"
+            assert "Referer: https://youtube.com/" in called_options["before_options"]
+
+    @pytest.mark.asyncio
+    async def test_build_audio_source_returns_none_without_urls(
+        self, music_cog: MusicCog, sample_song: Song
+    ) -> None:
+        """Return None when neither fresh nor cached URL exists."""
+        sample_song.audio_url = ""
+        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(return_value=None)
+
+        source = await music_cog._build_audio_source(sample_song, None)
+
+        assert source is None

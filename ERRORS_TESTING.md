@@ -1,0 +1,2 @@
+- He pausado una canción, he incrementado la velocidad al x2 y al hacer resume me dice que no hay canción pausada.
+- Revisar comando !shuffle, no se si mezcla correctamente las canciones
