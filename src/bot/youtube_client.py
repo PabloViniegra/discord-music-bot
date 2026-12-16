@@ -3,24 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
-from typing import Any
+import shlex
+import time
+from typing import Any, NamedTuple, cast
 
 import yt_dlp
+from yt_dlp.utils import DownloadError, UnsupportedError
 
 logger = logging.getLogger("discord_bot.youtube")
 
 AUDIO_FORMATS = "bestaudio[ext=webm][acodec=opus]/bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio/best"
 
-# yt-dlp options for extracting info
-YDL_OPTIONS = {
+# Longest wait for YouTube to allow streaming a format (see available_at below)
+MAX_STREAM_WAIT_SECONDS = 30.0
+
+# yt-dlp options for extracting info. The player client is left to yt-dlp's
+# defaults on purpose: forcing one (it used to be "android") breaks playback as
+# soon as YouTube stops giving that client plain audio URLs.
+YDL_OPTIONS: dict[str, Any] = {
     "format": AUDIO_FORMATS,
     "noplaylist": True,
     "quiet": True,
-    "no_warnings": True,
     "default_search": "ytsearch",
     "extract_flat": False,
     "source_address": "0.0.0.0",  # Bind to IPv4 to avoid IPv6 issues
+    "color": "never",  # No ANSI colour codes in logs or exception messages
 }
 
 # FFmpeg options for audio streaming
@@ -30,10 +39,87 @@ FFMPEG_OPTIONS = {
 }
 
 
+class YouTubeError(Exception):
+    """Base error for YouTube lookups."""
+
+
+class SongNotFoundError(YouTubeError):
+    """Nothing matches the query: no search results or an unsupported URL."""
+
+
+class AudioUnavailableError(YouTubeError):
+    """yt-dlp could not get a playable audio stream for the query."""
+
+
+class _AudioStream(NamedTuple):
+    """Audio stream chosen for playback."""
+
+    url: str
+    http_headers: dict[str, str]
+    available_at: float | None
+
+
+class YtDlpLogger:
+    """Send yt-dlp output to the bot log instead of stdout/stderr.
+
+    Progress messages go to DEBUG. Each distinct warning is logged at WARNING
+    level the first time and at DEBUG afterwards, since some of them (such as
+    the missing JavaScript runtime notice) repeat on every extraction.
+    """
+
+    MAX_REMEMBERED_WARNINGS = 256
+
+    def __init__(self) -> None:
+        """Initialize the logger with no warnings seen yet."""
+        self._seen_warnings: set[str] = set()
+
+    def debug(self, msg: str) -> None:
+        """Log a yt-dlp progress or debug message.
+
+        Args:
+            msg: Message from yt-dlp
+        """
+        logger.debug("yt-dlp: %s", msg)
+
+    def info(self, msg: str) -> None:
+        """Log a yt-dlp informational message.
+
+        Args:
+            msg: Message from yt-dlp
+        """
+        logger.debug("yt-dlp: %s", msg)
+
+    def warning(self, msg: str) -> None:
+        """Log a yt-dlp warning, at WARNING level only the first time.
+
+        Args:
+            msg: Warning from yt-dlp
+        """
+        if msg in self._seen_warnings:
+            logger.debug("yt-dlp: %s", msg)
+            return
+        if len(self._seen_warnings) >= self.MAX_REMEMBERED_WARNINGS:
+            self._seen_warnings.clear()
+        self._seen_warnings.add(msg)
+        logger.warning("yt-dlp: %s", msg)
+
+    def error(self, msg: str) -> None:
+        """Log a yt-dlp error.
+
+        Args:
+            msg: Error from yt-dlp
+        """
+        logger.error("yt-dlp: %s", msg)
+
+
 def get_ffmpeg_options_with_headers(
     http_headers: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Get FFmpeg options with HTTP headers for YouTube streaming.
+
+    discord.py splits ``before_options`` with :func:`shlex.split`, so the header
+    block is shell-quoted: it reaches FFmpeg as a single ``-headers`` argument
+    with the real CRLF line endings FFmpeg expects.
 
     Args:
         http_headers: Optional HTTP headers from yt-dlp
@@ -41,24 +127,15 @@ def get_ffmpeg_options_with_headers(
     Returns:
         Dictionary with before_options and options for FFmpeg
     """
-    before_opts = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
+    before_opts = FFMPEG_OPTIONS["before_options"]
 
-    # Add headers if provided
     if http_headers:
-        # Build headers string - FFmpeg format: "Name: Value\r\n"
-        headers_list = []
-        for key, value in http_headers.items():
-            # Escape special characters
-            clean_value = value.replace("\\", "\\\\").replace('"', '\\"')
-            headers_list.append(f"{key}: {clean_value}")
-
-        if headers_list:
-            headers_str = "\\r\\n".join(headers_list) + "\\r\\n"
-            before_opts += f' -headers "{headers_str}"'
+        headers = "".join(f"{key}: {value}\r\n" for key, value in http_headers.items())
+        before_opts += f" -headers {shlex.quote(headers)}"
 
     return {
         "before_options": before_opts,
-        "options": "-vn",
+        "options": FFMPEG_OPTIONS["options"],
     }
 
 
@@ -67,7 +144,8 @@ class YouTubeClient:
 
     def __init__(self) -> None:
         """Initialize the YouTube client."""
-        self._ydl = yt_dlp.YoutubeDL(YDL_OPTIONS)  # type: ignore[arg-type]
+        params = {**YDL_OPTIONS, "logger": YtDlpLogger()}
+        self._ydl = yt_dlp.YoutubeDL(params)  # type: ignore[arg-type]
 
     def _select_audio_format(self, data: dict[str, Any]) -> dict[str, Any] | None:
         """Select a stable direct audio format from yt-dlp formats.
@@ -113,66 +191,144 @@ class YouTubeClient:
 
         return max(candidates, key=score)
 
-    async def extract_info(self, query: str) -> dict[str, Any] | None:
+    def _pick_stream(self, data: dict[str, Any]) -> _AudioStream:
+        """Choose the audio stream to play and the HTTP headers it needs.
+
+        Args:
+            data: yt-dlp info dict of a single video
+
+        Returns:
+            Stream URL, its request headers and when YouTube allows streaming it
+
+        Raises:
+            AudioUnavailableError: If yt-dlp returned no playable URL
+        """
+        fmt = self._select_audio_format(data) or data
+        url = fmt.get("url")
+        if not url:
+            video = data.get("webpage_url") or data.get("title")
+            logger.warning("No playable audio stream for %s", video)
+            raise AudioUnavailableError(f"No playable audio stream for {video!r}")
+
+        headers = fmt.get("http_headers") or data.get("http_headers") or {}
+        available_at = fmt.get("available_at")
+        return _AudioStream(
+            url=str(url),
+            http_headers=(
+                {str(key): str(value) for key, value in headers.items()}
+                if isinstance(headers, dict)
+                else {}
+            ),
+            available_at=(
+                float(available_at) if isinstance(available_at, (int, float)) else None
+            ),
+        )
+
+    async def _extract(self, query: str) -> dict[str, Any]:
+        """Run yt-dlp off the event loop and return the video it resolves to.
+
+        Args:
+            query: YouTube URL or search query
+
+        Returns:
+            yt-dlp info dict of the video (first result for a search)
+
+        Raises:
+            SongNotFoundError: If nothing matches the query
+            AudioUnavailableError: If yt-dlp fails to extract the video
+            YouTubeError: On any other unexpected failure
+        """
+        loop = asyncio.get_running_loop()
+        extract = functools.partial(self._ydl.extract_info, query, download=False)
+        try:
+            data = await loop.run_in_executor(None, extract)
+        except DownloadError as e:
+            cause = e.exc_info[1] if e.exc_info else None
+            if isinstance(cause, UnsupportedError):
+                logger.warning("Unsupported URL in query %r", query)
+                raise SongNotFoundError(f"Unsupported URL: {query}") from e
+            # YtDlpLogger.error has already logged yt-dlp's reason
+            logger.warning("yt-dlp could not get audio for query %r", query)
+            raise AudioUnavailableError(str(e)) from e
+        except Exception as e:
+            logger.error("Error extracting info for %r: %s", query, e, exc_info=True)
+            raise YouTubeError(f"Unexpected error extracting {query!r}") from e
+
+        info = cast("dict[str, Any] | None", data)
+        if info and "entries" in info:
+            # Search results: take the first video yt-dlp resolved
+            info = next((entry for entry in info["entries"] or () if entry), None)
+        if not info:
+            logger.warning("No results for query %r", query)
+            raise SongNotFoundError(f"No results for {query!r}")
+        return info
+
+    async def _wait_until_available(
+        self, stream: _AudioStream, webpage_url: str
+    ) -> None:
+        """Wait until YouTube allows streaming the chosen format.
+
+        With some player clients YouTube only serves a stream once its pre-roll
+        ads would have finished (yt-dlp's ``available_at``); asking earlier gets
+        HTTP 403, which FFmpeg turns into silence.
+
+        Args:
+            stream: Stream chosen for playback
+            webpage_url: Video URL, for logging
+        """
+        if stream.available_at is None:
+            return
+        delay = stream.available_at - time.time()
+        if delay <= 0:
+            return
+        if delay > MAX_STREAM_WAIT_SECONDS:
+            logger.warning(
+                "Stream for %s is available in %.0fs; waiting only %.0fs",
+                webpage_url,
+                delay,
+                MAX_STREAM_WAIT_SECONDS,
+            )
+            delay = MAX_STREAM_WAIT_SECONDS
+        else:
+            logger.info("Waiting %.1fs for YouTube to allow %s", delay, webpage_url)
+        await asyncio.sleep(delay)
+
+    async def extract_info(self, query: str) -> dict[str, Any]:
         """Extract video information from YouTube.
 
         Args:
             query: YouTube URL or search query
 
         Returns:
-            Dictionary with video info or None if extraction failed
+            Dictionary with title, url, audio_url, duration, thumbnail, uploader
+            and http_headers
+
+        Raises:
+            SongNotFoundError: If nothing matches the query
+            AudioUnavailableError: If the video has no playable audio stream
+            YouTubeError: On any other unexpected failure
         """
-        loop = asyncio.get_event_loop()
+        data = await self._extract(query)
+        stream = self._pick_stream(data)
 
-        try:
-            # Run yt-dlp in executor to avoid blocking
-            data = await loop.run_in_executor(
-                None, lambda: self._ydl.extract_info(query, download=False)
-            )
+        video_info = {
+            "title": data.get("title", "Unknown"),
+            "url": data.get("webpage_url", ""),
+            "audio_url": stream.url,
+            "duration": data.get("duration", 0),
+            "thumbnail": data.get("thumbnail", ""),
+            "uploader": data.get("uploader", "Unknown"),
+            "http_headers": stream.http_headers,
+        }
 
-            if not data:
-                logger.warning(f"No data extracted for query: {query}")
-                return None
-
-            # If it's a search result, get the first entry
-            # yt-dlp types don't fully cover playlist/search results
-            if isinstance(data, dict) and "entries" in data:
-                entries = data.get("entries", [])
-                if not entries or not isinstance(entries, list):
-                    logger.warning(f"No search results for query: {query}")
-                    return None
-                data = entries[0]
-
-            # Extract relevant information
-            selected_format = self._select_audio_format(data)
-            audio_url = data.get("url", "")
-
-            if selected_format and selected_format.get("url"):
-                audio_url = selected_format["url"]
-
-            video_info = {
-                "title": data.get("title", "Unknown"),
-                "url": data.get("webpage_url", ""),
-                "audio_url": audio_url,
-                "duration": data.get("duration", 0),
-                "thumbnail": data.get("thumbnail", ""),
-                "uploader": data.get("uploader", "Unknown"),
-                "http_headers": data.get("http_headers", {}),
-            }
-
-            logger.info(f"Successfully extracted info for: {video_info['title']}")
-            return video_info
-
-        except Exception as e:
-            # Catch all yt-dlp errors
-            if "DownloadError" in type(e).__name__:
-                logger.error(f"yt-dlp download error for query '{query}': {e}")
-            else:
-                logger.error(f"Error extracting info for '{query}': {e}", exc_info=True)
-            return None
+        logger.info("Successfully extracted info for: %s", video_info["title"])
+        return video_info
 
     async def get_fresh_stream_url(self, webpage_url: str) -> dict[str, Any] | None:
         """Get a fresh stream URL for a video (to avoid expiration).
+
+        Returns once YouTube allows streaming it, waiting at most
+        ``MAX_STREAM_WAIT_SECONDS``.
 
         Args:
             webpage_url: YouTube video URL
@@ -180,32 +336,13 @@ class YouTubeClient:
         Returns:
             Dictionary with audio_url and http_headers or None if failed
         """
-        loop = asyncio.get_event_loop()
-
         try:
-            # Extract fresh info (this gets a new, non-expired URL)
-            data = await loop.run_in_executor(
-                None, lambda: self._ydl.extract_info(webpage_url, download=False)
-            )
+            stream = self._pick_stream(await self._extract(webpage_url))
+        except YouTubeError:
+            return None  # Already logged
 
-            if not data:
-                logger.warning(f"Could not get fresh URL for: {webpage_url}")
-                return None
-
-            selected_format = self._select_audio_format(data)
-            audio_url = data.get("url", "")
-
-            if selected_format and selected_format.get("url"):
-                audio_url = selected_format["url"]
-
-            return {
-                "audio_url": audio_url,
-                "http_headers": data.get("http_headers", {}),
-            }
-
-        except Exception as e:
-            logger.error(f"Error getting fresh stream URL: {e}", exc_info=True)
-            return None
+        await self._wait_until_available(stream, webpage_url)
+        return {"audio_url": stream.url, "http_headers": stream.http_headers}
 
     def get_ffmpeg_options(self) -> dict[str, str]:
         """Get FFmpeg options for audio streaming.

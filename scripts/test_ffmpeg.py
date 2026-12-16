@@ -1,6 +1,5 @@
 """Test script to verify FFmpeg can play YouTube streams."""
 
-import sys
 import yt_dlp
 
 # Extract a test video
@@ -23,7 +22,7 @@ with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         print(f"URL: {video['webpage_url']}")
         print(f"Audio URL: {video['url'][:100]}...")
         print(f"Format: {video.get('format_note', 'unknown')}")
-        print(f"\nHTTP Headers:")
+        print("\nHTTP Headers:")
         for key, value in video.get("http_headers", {}).items():
             print(f"  {key}: {value}")
 

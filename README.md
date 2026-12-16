@@ -1,51 +1,48 @@
 # Discord Music Bot
 
-Un bot de música para Discord que reproduce videos de YouTube con soporte para colas, controles de reproducción y búsqueda.
+Bot de música para Discord que reproduce audio de YouTube por URL o búsqueda, con cola por servidor y controles de reproducción.
 
 ## Características
 
-- 🎵 Reproducción de música desde YouTube (URL directa o búsqueda)
-- 📝 Sistema de colas por servidor
-- ⏯️ Controles de reproducción completos (pausar, reanudar, saltar, detener)
-- 🔍 Búsqueda automática de videos
-- 📊 Visualización de cola y canción actual
-- 🌐 Mensajes en español
-- 🔒 Manejo robusto de errores
-- 📝 Logging completo
+- Reproducción desde YouTube por URL directa o búsqueda de texto
+- Cola independiente por servidor
+- Controles de reproducción: pausar, reanudar, saltar, detener, bucle, mezcla, velocidad y volumen
+- Consulta de la cola y de la canción en curso
+- Mensajes de usuario en español y registro de actividad en consola y archivo
 
 ## Requisitos
 
-- Python 3.11+
-- FFmpeg (instalado en el sistema)
-- Token de bot de Discord
+- Python 3.11 o superior
+- FFmpeg instalado en el PATH del sistema
+- Un token de bot de Discord
 
 ### Instalar FFmpeg
 
-**Windows:**
-1. Descarga FFmpeg desde [ffmpeg.org](https://ffmpeg.org/download.html)
-2. Extrae el archivo y añade la carpeta `bin` al PATH del sistema
-3. Verifica con: `ffmpeg -version`
+Windows:
+1. Descarga FFmpeg desde [ffmpeg.org](https://ffmpeg.org/download.html).
+2. Extrae el archivo y añade la carpeta `bin` al PATH del sistema.
+3. Comprueba la instalación con `ffmpeg -version`.
 
-**Linux (Ubuntu/Debian):**
+Linux (Ubuntu/Debian):
 ```bash
 sudo apt update
 sudo apt install ffmpeg
 ```
 
-**macOS:**
+macOS:
 ```bash
 brew install ffmpeg
 ```
 
 ## Instalación
 
-1. **Clonar el repositorio:**
+1. Clona el repositorio:
 ```bash
 git clone <repository-url>
 cd discord-music-bot
 ```
 
-2. **Instalar dependencias con uv:**
+2. Instala las dependencias con `uv`:
 ```bash
 # Instalar uv si no lo tienes
 pip install uv
@@ -54,7 +51,7 @@ pip install uv
 uv sync
 ```
 
-3. **Configurar el token del bot:**
+3. Configura el token del bot:
 ```bash
 # Copiar el archivo de ejemplo
 cp .env.example .env
@@ -63,25 +60,16 @@ cp .env.example .env
 # DISCORD_TOKEN=tu_token_aqui
 ```
 
-### Obtener un Token de Discord
+### Obtener un token de Discord
 
-1. Ve a [Discord Developer Portal](https://discord.com/developers/applications)
-2. Crea una nueva aplicación
-3. Ve a la sección "Bot"
-4. Haz clic en "Add Bot"
-5. Copia el token y guárdalo en `.env`
-6. Activa los siguientes **Privileged Gateway Intents**:
+1. Abre el [Discord Developer Portal](https://discord.com/developers/applications) y crea una aplicación.
+2. En la sección "Bot", pulsa "Add Bot", copia el token y guárdalo en `.env`.
+3. Activa los Privileged Gateway Intents necesarios:
    - MESSAGE CONTENT INTENT
    - SERVER MEMBERS INTENT (opcional)
-7. Ve a OAuth2 > URL Generator
-8. Selecciona los scopes: `bot`, `applications.commands`
-9. Selecciona los permisos del bot:
-   - Read Messages/View Channels
-   - Send Messages
-   - Embed Links
-   - Connect
-   - Speak
-10. Usa la URL generada para invitar el bot a tu servidor
+4. En OAuth2 > URL Generator, selecciona los scopes `bot` y `applications.commands`.
+5. Marca estos permisos: Read Messages/View Channels, Send Messages, Embed Links, Connect y Speak.
+6. Abre la URL generada para invitar al bot a tu servidor.
 
 ## Uso
 
@@ -112,6 +100,12 @@ make run
 | `!stop` | - | Detiene la reproducción y limpia la cola |
 | `!queue` | `!q` | Muestra la cola actual |
 | `!nowplaying` | `!np` | Muestra la canción actual |
+| `!loop` | `!repeat` | Alterna el modo bucle para la canción actual |
+| `!shuffle` | `!mix` | Mezcla la cola de forma aleatoria |
+| `!clear` | `!clr` | Limpia todas las canciones de la cola |
+| `!remove <pos>` | `!rm` | Elimina una canción de la cola por su posición |
+| `!speed <0.25-2.0>` | `!tempo` | Cambia la velocidad de reproducción |
+| `!volume <0-200>` | `!vol` | Ajusta el volumen de reproducción |
 | `!disconnect` | `!dc`, `!leave` | Desconecta el bot del canal de voz |
 | `!help` | - | Muestra la ayuda de comandos |
 
@@ -131,7 +125,7 @@ make run
 !skip
 ```
 
-## Estructura del Proyecto
+## Estructura del proyecto
 
 ```
 discord-music-bot/
@@ -139,6 +133,7 @@ discord-music-bot/
 │   └── bot/
 │       ├── __init__.py
 │       ├── main.py           # Punto de entrada del bot
+│       ├── messages.py       # Mensajes al usuario
 │       ├── music_cog.py      # Comandos de música
 │       ├── queue_manager.py  # Gestión de colas
 │       ├── youtube_client.py # Wrapper de yt-dlp
@@ -152,21 +147,13 @@ discord-music-bot/
 
 ## Desarrollo
 
-### Estilo de Código
+### Estilo de código
 
-El proyecto sigue las guías de estilo definidas en `AGENTS.md`:
+El código sigue PEP 8, usa type hints y docstrings en estilo Google, registra eventos con `logging` en lugar de `print()` y mantiene todos los mensajes al usuario en español (ver `AGENTS.md`).
 
-- **PEP 8** para estilo de código
-- **Type hints** obligatorios
-- **Google-style docstrings**
-- **Logging** en lugar de print()
-- **Mensajes en español** para usuarios
+### Comandos de desarrollo
 
-### Comandos de Desarrollo
-
-El proyecto incluye scripts `make` para simplificar tareas comunes:
-
-**Linux/macOS (Makefile):**
+En Linux y macOS (`Makefile`):
 ```bash
 make help          # Ver todos los comandos disponibles
 make install-dev   # Instalar dependencias de desarrollo
@@ -178,7 +165,7 @@ make run           # Ejecutar el bot
 make clean         # Limpiar archivos temporales
 ```
 
-**Windows (PowerShell):**
+En Windows PowerShell (`make.ps1`):
 ```powershell
 .\make.ps1 help          # Ver todos los comandos disponibles
 .\make.ps1 install-dev   # Instalar dependencias de desarrollo
@@ -190,7 +177,7 @@ make clean         # Limpiar archivos temporales
 .\make.ps1 clean         # Limpiar archivos temporales
 ```
 
-### Añadir Dependencias
+### Añadir dependencias
 
 ```bash
 # Añadir una dependencia
@@ -205,69 +192,59 @@ uv remove nombre-paquete
 
 ### Logging
 
-Los logs se guardan en:
-- **Consola**: Nivel INFO y superior
-- **Archivo `bot.log`**: Todos los niveles
+La salida de consola muestra mensajes de nivel INFO o superior, y `bot.log` guarda el registro completo.
 
-## Solución de Problemas
+## Solución de problemas
 
 ### El bot no se conecta
 
-- Verifica que el token en `.env` sea correcto
-- Asegúrate de que los intents estén activados en el Developer Portal
-- Revisa los logs en `bot.log`
+- Comprueba que el token en `.env` sea correcto.
+- Verifica que los intents estén activados en el Developer Portal.
+- Revisa `bot.log`.
 
 ### No se reproduce audio
 
-- Verifica que FFmpeg esté instalado: `ffmpeg -version`
-- Asegúrate de que FFmpeg esté en el PATH del sistema
-- Revisa los permisos del bot en el servidor de Discord
+- Comprueba que FFmpeg esté instalado y en el PATH con `ffmpeg -version`.
+- Revisa los permisos del bot en el canal de voz.
 
 ### Error al extraer video
 
-- Algunos videos pueden estar bloqueados por región
-- Videos privados o eliminados no funcionarán
-- Actualiza yt-dlp: `uv add yt-dlp --upgrade`
+- Los videos bloqueados por región, privados o eliminados fallarán al extraerse.
+- Actualiza `yt-dlp` cuando YouTube cambie su API: `uv sync --upgrade-package yt-dlp`.
+- Revisa `bot.log`; los errores de `yt-dlp` llevan el prefijo `yt-dlp:`.
 
 ### El bot se desconecta solo
 
-- Esto es normal si el bot queda solo en el canal de voz
-- El bot se desconecta automáticamente para ahorrar recursos
+Si el bot queda solo en un canal de voz, limpia la cola y se desconecta automáticamente.
 
-## Características Futuras
+## Características pendientes
 
 - [ ] Soporte para playlists
-- [ ] Modo loop/repetición
-- [ ] Control de volumen
-- [ ] Filtros de audio
+- [x] Modo loop/repetición (`!loop`)
+- [x] Control de volumen (`!volume`)
+- [x] Control de velocidad (`!speed`)
+- [ ] Otros filtros de audio
 - [ ] Comandos slash (/)
 - [ ] Panel web de control
 - [ ] Soporte para otras plataformas (Spotify, SoundCloud)
 
 ## Licencia
 
-Este proyecto está bajo la licencia MIT.
+Licencia MIT.
 
 ## Contribuir
 
-Las contribuciones son bienvenidas. Por favor:
-
-1. Fork el proyecto
-2. Crea una rama para tu feature (`git checkout -b feature/AmazingFeature`)
-3. Commit tus cambios siguiendo las guías de `AGENTS.md`
-4. Push a la rama (`git push origin feature/AmazingFeature`)
-5. Abre un Pull Request
+1. Haz fork del repositorio.
+2. Crea una rama para el cambio (`git checkout -b feature/nombre`).
+3. Sigue las pautas de `AGENTS.md` y ejecuta los tests antes de hacer commit.
+4. Sube la rama y abre un Pull Request.
 
 ## Soporte
 
-Si encuentras algún problema o tienes preguntas:
-
-1. Revisa la sección de [Solución de Problemas](#solución-de-problemas)
-2. Busca en los [Issues](../../issues) existentes
-3. Crea un nuevo Issue si es necesario
+Si encuentras un problema, revisa [Solución de problemas](#solución-de-problemas), busca en los [Issues](../../issues) existentes o abre uno nuevo con los logs relevantes.
 
 ## Créditos
 
-- [discord.py](https://github.com/Rapptz/discord.py) - Librería de Discord
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) - Descargador de YouTube
-- [FFmpeg](https://ffmpeg.org/) - Procesamiento de audio
+- [discord.py](https://github.com/Rapptz/discord.py) (librería de Discord)
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (extracción de audio de YouTube)
+- [FFmpeg](https://ffmpeg.org/) (procesamiento de audio)

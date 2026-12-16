@@ -34,6 +34,10 @@ def truncate_string(text: str, max_length: int = 100) -> str:
     Returns:
         Truncated string with '...' if needed
     """
+    if max_length <= 0:
+        return ""
     if len(text) <= max_length:
         return text
+    if max_length < 3:
+        return text[:max_length]
     return text[: max_length - 3] + "..."

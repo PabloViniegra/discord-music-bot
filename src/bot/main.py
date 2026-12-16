@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from collections.abc import Mapping
+from typing import Any
 
 import discord
 from discord.ext import commands
@@ -21,7 +23,7 @@ def load_opus() -> None:
     This function attempts to load it automatically and downloads it if needed.
     """
     if discord.opus.is_loaded():
-        logger.info("✅ Opus library already loaded")
+        logger.info("Opus library already loaded")
         return
 
     from pathlib import Path
@@ -52,7 +54,7 @@ def load_opus() -> None:
     for lib in opus_libs:
         try:
             discord.opus.load_opus(lib)
-            logger.info(f"✅ Opus library loaded: {lib}")
+            logger.info(f"Opus library loaded: {lib}")
             return
         except Exception:
             continue
@@ -73,26 +75,26 @@ def load_opus() -> None:
                 base_url = "https://github.com/Rapptz/discord.py/raw/master/discord/bin"
                 dll_url = f"{base_url}/{dll_name}"
 
-                logger.info(f"📥 Downloading Opus library ({dll_name})...")
+                logger.info(f"Downloading Opus library ({dll_name})...")
                 logger.info(f"   Source: {dll_url}")
 
                 try:
                     urllib.request.urlretrieve(dll_url, dll_path)
-                    logger.info(f"✅ Downloaded to: {dll_path}")
+                    logger.info(f"Downloaded to: {dll_path}")
                 except Exception as download_error:
                     logger.error(f"Download failed: {download_error}")
                     raise
 
             # Try to load the downloaded DLL
             discord.opus.load_opus(str(dll_path))
-            logger.info("✅ Opus library loaded successfully!")
+            logger.info("Opus library loaded successfully")
             return
 
         except Exception as e:
             logger.error(f"Auto-download failed: {e}")
 
     # Final error state - provide manual instructions
-    logger.error("❌ Could not load Opus library automatically")
+    logger.error("Could not load Opus library automatically")
     logger.error("   Voice playback will NOT work without Opus!")
     logger.error("")
 
@@ -102,7 +104,7 @@ def load_opus() -> None:
         is_64bit = platform.machine().endswith("64")
         dll_name = "libopus-0.x64.dll" if is_64bit else "libopus-0.x86.dll"
 
-        logger.error("💡 MANUAL FIX:")
+        logger.error("MANUAL FIX:")
         logger.error(f"   1. Download: {dll_name}")
         logger.error(
             "   2. From: https://github.com/Rapptz/discord.py/tree/master/discord/bin"
@@ -110,7 +112,7 @@ def load_opus() -> None:
         logger.error(f"   3. Place in: {Path.cwd()}")
         logger.error("   4. Restart the bot")
     else:
-        logger.error("💡 INSTALL OPUS:")
+        logger.error("INSTALL OPUS:")
         logger.error("   Ubuntu/Debian: sudo apt-get install libopus0")
         logger.error("   macOS: brew install opus")
 
@@ -145,8 +147,12 @@ def setup_logging(log_file: str | None = "bot.log") -> None:
 class MyHelp(commands.HelpCommand):
     """Custom help command that lists all commands without cogs."""
 
-    async def send_bot_help(self, mapping):
+    async def send_bot_help(
+        self,
+        mapping: Mapping[commands.Cog | None, list[commands.Command[Any, Any, Any]]],
+    ) -> None:
         """Send help for all commands."""
+        del mapping
         embed = discord.Embed(
             title="Comandos disponibles",
             description="Lista de comandos del bot de música",
@@ -163,6 +169,14 @@ class MyHelp(commands.HelpCommand):
         await self.context.send(embed=embed)
 
 
+class MusicBot(commands.Bot):
+    """Custom Bot subclass using discord.py's setup_hook for extension loading."""
+
+    async def setup_hook(self) -> None:
+        """Load bot extensions during startup on the active event loop."""
+        await load_extensions(self)
+
+
 def create_bot() -> commands.Bot:
     """Create and configure the Discord bot.
 
@@ -175,7 +189,7 @@ def create_bot() -> commands.Bot:
     intents.voice_states = True  # Required for voice
 
     # Create bot with custom help
-    bot = commands.Bot(
+    bot = MusicBot(
         command_prefix="!",
         intents=intents,
         help_command=MyHelp(),
@@ -211,22 +225,22 @@ def create_bot() -> commands.Bot:
             return
 
         if isinstance(error, commands.MissingRequiredArgument):
-            await ctx.send(f"❌ Falta el argumento requerido: `{error.param.name}`")
+            await ctx.send(f"Falta el argumento requerido: `{error.param.name}`")
             await ctx.send_help(ctx.command)
             return
 
         if isinstance(error, commands.BadArgument):
-            await ctx.send(f"❌ Argumento inválido: {error}")
+            await ctx.send(f"Argumento inválido: {error}")
             await ctx.send_help(ctx.command)
             return
 
         if isinstance(error, commands.CheckFailure):
-            await ctx.send("❌ No tienes permiso para usar este comando")
+            await ctx.send("No tienes permiso para usar este comando.")
             return
 
         if isinstance(error, commands.CommandOnCooldown):
             await ctx.send(
-                f"⏰ Este comando está en cooldown. Intenta de nuevo en {error.retry_after:.1f}s"
+                f"Este comando está en cooldown. Intenta de nuevo en {error.retry_after:.1f}s."
             )
             return
 
@@ -234,7 +248,7 @@ def create_bot() -> commands.Bot:
         logger.error(
             f"Unexpected error in command {ctx.command}: {error}", exc_info=error
         )
-        await ctx.send("❌ Ocurrió un error inesperado al ejecutar el comando")
+        await ctx.send("Ocurrió un error inesperado al ejecutar el comando.")
 
     @bot.event
     async def on_voice_state_update(
@@ -261,6 +275,10 @@ def create_bot() -> commands.Bot:
                 logger.info(
                     f"Bot is alone in voice channel, disconnecting from {member.guild.name}"
                 )
+                music_cog = bot.get_cog("MusicCog")
+                cleanup = getattr(music_cog, "cleanup_guild", None)
+                if callable(cleanup):
+                    cleanup(member.guild.id)
                 await voice_client.disconnect(force=False)
 
     return bot
@@ -305,13 +323,8 @@ def main() -> None:
     # Type assertion for mypy - we've already checked token is not None
     assert token is not None
 
-    # Create bot
+    # Create bot (extensions are loaded automatically in setup_hook)
     bot = create_bot()
-
-    # Load extensions
-    import asyncio
-
-    asyncio.run(load_extensions(bot))
 
     # Run bot
     try:

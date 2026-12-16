@@ -23,7 +23,7 @@ def check_file(filepath: str, description: str) -> bool:
     """
     path = Path(filepath)
     exists = path.exists()
-    status = "✅" if exists else "❌"
+    status = "[OK]" if exists else "[FAIL]"
     print(f"{status} {description}: {filepath}")
     return exists
 
@@ -40,21 +40,21 @@ def check_import(module: str, description: str) -> bool:
     """
     try:
         __import__(module)
-        print(f"✅ {description}: {module}")
+        print(f"[OK] {description}: {module}")
         return True
     except ImportError as e:
-        print(f"❌ {description}: {module} - {e}")
+        print(f"[FAIL] {description}: {module} - {e}")
         return False
 
 
 def main() -> None:
     """Run verification checks."""
-    print("🔍 Verificando configuración del bot...\n")
+    print("Verificando configuración del bot...\n")
 
     all_ok = True
 
     # Check core files
-    print("📁 Archivos principales:")
+    print("Archivos principales:")
     all_ok &= check_file("src/bot/main.py", "Main entry point")
     all_ok &= check_file("src/bot/music_cog.py", "Music cog")
     all_ok &= check_file("src/bot/queue_manager.py", "Queue manager")
@@ -63,7 +63,7 @@ def main() -> None:
     print()
 
     # Check documentation
-    print("📚 Documentación:")
+    print("Documentación:")
     all_ok &= check_file("README.md", "README")
     all_ok &= check_file("docs/QUICKSTART.md", "Quick start guide")
     all_ok &= check_file("docs/TESTING.md", "Testing guide")
@@ -71,26 +71,26 @@ def main() -> None:
     print()
 
     # Check configuration
-    print("⚙️ Configuración:")
+    print("Configuración:")
     all_ok &= check_file(".env.example", "Environment template")
     env_exists = check_file(".env", "Environment file")
     all_ok &= check_file("pyproject.toml", "Project config")
     print()
 
     # Check dependencies
-    print("📦 Dependencias:")
+    print("Dependencias:")
     deps_ok = True
     deps_ok &= check_import("discord", "discord.py")
     deps_ok &= check_import("dotenv", "python-dotenv")
     deps_ok &= check_import("yt_dlp", "yt-dlp")
 
     if not deps_ok:
-        print("⚠️  Ejecuta 'uv sync' para instalar dependencias")
-        print("    o ejecuta este script con: uv run python verify_setup.py")
+        print("[WARN] Ejecuta 'uv sync' para instalar dependencias")
+        print("       o ejecuta este script con: uv run python verify_setup.py")
     print()
 
     # Check FFmpeg
-    print("🎵 FFmpeg:")
+    print("FFmpeg:")
     import subprocess
 
     try:
@@ -98,20 +98,20 @@ def main() -> None:
             ["ffmpeg", "-version"], capture_output=True, text=True, timeout=5
         )
         if result.returncode == 0:
-            print("✅ FFmpeg está instalado")
+            print("[OK] FFmpeg está instalado")
         else:
-            print("❌ FFmpeg no funciona correctamente")
+            print("[FAIL] FFmpeg no funciona correctamente")
             all_ok = False
     except FileNotFoundError:
-        print("❌ FFmpeg no está instalado o no está en el PATH")
+        print("[FAIL] FFmpeg no está instalado o no está en el PATH")
         all_ok = False
     except Exception as e:
-        print(f"⚠️ No se pudo verificar FFmpeg: {e}")
+        print(f"[WARN] No se pudo verificar FFmpeg: {e}")
     print()
 
     # Check .env token
     if env_exists:
-        print("🔑 Token de Discord:")
+        print("Token de Discord:")
         import os
 
         from dotenv import load_dotenv
@@ -119,23 +119,23 @@ def main() -> None:
         load_dotenv()
         token = os.getenv("DISCORD_TOKEN")
         if token and len(token) > 20:
-            print(f"✅ Token configurado (longitud: {len(token)})")
+            print(f"[OK] Token configurado (longitud: {len(token)})")
         else:
-            print("❌ Token no configurado o inválido en .env")
+            print("[FAIL] Token no configurado o inválido en .env")
             all_ok = False
         print()
 
     # Final result
     print("=" * 50)
     if all_ok:
-        print("✅ ¡Todo listo! El bot está correctamente configurado.")
+        print("Todo listo. El bot está correctamente configurado.")
         print("\nPara ejecutar el bot:")
         print("  uv run bot")
         print("  o")
         print("  python -m bot.main")
     else:
-        print("❌ Hay problemas con la configuración.")
-        print("\nRevisa los errores arriba y consulta QUICKSTART.md")
+        print("Hay problemas con la configuración.")
+        print("\nRevisa los errores arriba y consulta docs/QUICKSTART.md")
         sys.exit(1)
 
 

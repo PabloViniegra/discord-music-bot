@@ -1,219 +1,219 @@
-"""Personalized bot messages with personality.
-
-This module contains all user-facing messages for the bot,
-giving it a friendly and energetic personality.
-"""
+"""User-facing Spanish messages for the bot."""
 
 from __future__ import annotations
 
 import random
 
-# Bot personality: Energetic, friendly music lover
-
 # Success messages
 CONNECTED_VOICE = [
-    "¡Dale! 🎵 Ya estoy en el canal, ¿qué ponemos?",
-    "¡Conectado! 🎧 Prepárate para las mejores canciones",
-    "¡Aquí estoy! 🔊 Lista la fiesta musical",
-    "¡Entrando! 🎶 ¿Qué tal si subimos el volumen?",
+    "Ya estoy en el canal, ¿qué ponemos?",
+    "Conectado. Dime qué canción quieres escuchar.",
+    "Aquí estoy, listo para poner música.",
+    "Entrando al canal de voz.",
 ]
 
 NOW_PLAYING = [
-    "¡Ahora suena! 🎵",
-    "¡Reproduciendo! 🎶",
-    "¡A disfrutar! 🎧",
-    "¡Temazo! 🔥",
-    "¡Buena elección! ✨",
+    "Ahora suena",
+    "Reproduciendo",
+    "En reproducción",
+    "Sonando ahora",
 ]
 
 PAUSED = [
-    "⏸️ En pausa... ¿todo bien?",
-    "⏸️ Música pausada. ¡Vuelvo enseguida!",
-    "⏸️ Hacemos una pausa, ¿café?",
-    "⏸️ Congelado temporalmente 🧊",
+    "Música en pausa.",
+    "Pausado.",
+    "Hacemos una pausa.",
+    "Reproducción pausada.",
 ]
 
 RESUMED = [
-    "▶️ ¡Seguimos! La música no para",
-    "▶️ ¡De vuelta! Continuamos con el ritmo",
-    "▶️ ¡Dale play! Volvemos a la acción",
-    "▶️ ¡Retomamos! Que siga la fiesta",
+    "Seguimos con la reproducción.",
+    "Reanudando la música.",
+    "De vuelta al ritmo.",
+    "Reproducción reanudada.",
 ]
 
 SKIPPED = [
-    "⏭️ ¡Next! Vamos con la siguiente",
-    "⏭️ ¡Saltamos! A por otra canción",
-    "⏭️ ¡Siguiente! Cambiamos de rollo",
-    "⏭️ ¡Skip! Probemos con otra",
+    "Saltando a la siguiente canción.",
+    "Pasamos a la siguiente.",
+    "Canción saltada.",
+    "Vamos con la siguiente.",
 ]
 
 STOPPED = [
-    "⏹️ ¡Pausa musical! La cola está limpia",
-    "⏹️ ¡Fin del concierto! Cola eliminada",
-    "⏹️ ¡Stop! Todo limpio y listo",
-    "⏹️ ¡Paramos! Cola reseteada",
+    "Reproducción detenida y cola limpia.",
+    "Música detenida y lista vaciada.",
+    "Todo detenido y cola reseteada.",
+    "Paramos aquí. La cola quedó vacía.",
 ]
 
 QUEUE_EMPTY = [
-    "📪 La cola está vacía... ¡pon algo!",
-    "📪 No hay canciones en espera",
-    "📪 Cola limpia. ¿Añadimos música?",
-    "📪 Silencio... la cola está vacía",
+    "La cola está vacía.",
+    "No hay canciones en espera.",
+    "Cola vacía. Añade algo con !play.",
+    "No queda nada en la cola.",
 ]
 
 ADDED_TO_QUEUE = [
-    "✅ ¡Añadida a la cola!",
-    "✅ ¡En la lista! Espera tu turno",
-    "✅ ¡Guardada! Sonará pronto",
-    "✅ ¡Apuntada! Va después",
+    "Añadida a la cola",
+    "En la lista de espera",
+    "Guardada en la cola",
+    "Apuntada para después",
 ]
 
 DISCONNECTED = [
-    "👋 ¡Hasta luego! Me voy del canal",
-    "👋 ¡Nos vemos! Saliendo del voice",
-    "👋 ¡Chao! Desconectando...",
-    "👋 ¡Adiós! Vuelvo cuando me necesites",
+    "Hasta luego, salgo del canal.",
+    "Nos vemos, desconectando del canal de voz.",
+    "Chao, me desconecto.",
+    "Adiós, avisa cuando quieras más música.",
 ]
 
 SHUFFLE_DONE = [
-    "🔀 ¡Cola mezclada! Sorpresa musical activada",
-    "🔀 ¡Shuffle! Orden aleatorio activado",
-    "🔀 ¡Mezclado! Nunca sabrás qué viene después",
-    "🔀 ¡Modo shuffle ON! Improvisemos",
+    "Cola mezclada.",
+    "Orden aleatorio activado.",
+    "Cola barajada.",
+    "Lista mezclada al azar.",
 ]
 
 LOOP_ENABLED = [
-    "🔁 ¡Loop activado! Esta canción se repetirá",
-    "🔁 ¡Repetir ON! La ponemos otra vez",
-    "🔁 ¡Bucle activado! Una y otra vez...",
-    "🔁 ¡En loop! Esto no termina",
+    "Loop activado. Esta canción se repetirá.",
+    "Modo repetir activado.",
+    "Bucle activado para la canción actual.",
+    "Repetición activada.",
 ]
 
 LOOP_DISABLED = [
-    "🔁 ¡Loop desactivado! Continuamos normalmente",
-    "🔁 ¡Repetir OFF! Seguimos con la cola",
-    "🔁 ¡Bucle desactivado! Variedad musical",
-    "🔁 ¡Sin loop! Probemos otras canciones",
+    "Loop desactivado. Seguimos con la cola.",
+    "Modo repetir desactivado.",
+    "Bucle desactivado.",
+    "Repetición desactivada.",
 ]
 
 QUEUE_CLEARED = [
-    "🗑️ ¡Cola limpiada! Empezamos de cero",
-    "🗑️ ¡Todo borrado! Lista vacía",
-    "🗑️ ¡Limpieza completa! Cola reseteada",
-    "🗑️ ¡Eliminado todo! Fresh start",
+    "Cola limpiada.",
+    "Lista vaciada.",
+    "Todas las canciones eliminadas de la cola.",
+    "Cola reseteada.",
 ]
 
 SONG_REMOVED = [
-    "🗑️ ¡Canción eliminada de la cola!",
-    "🗑️ ¡Borrada! Una menos en la lista",
-    "🗑️ ¡Eliminada! Ya no sonará",
-    "🗑️ ¡Fuera! Canción removida",
+    "Canción eliminada de la cola:",
+    "Eliminada de la lista:",
+    "Quitada de la cola:",
+    "Canción removida:",
 ]
 
 # Error messages
 ERROR_NOT_IN_VOICE = [
-    "❌ ¡Eh! Tienes que estar en un canal de voz",
-    "❌ ¡Oye! Únete a un voice channel primero",
-    "❌ ¡Para! Entra a un canal de voz antes",
-    "❌ ¡Espera! No estás en ningún canal de voz",
+    "Tienes que estar en un canal de voz.",
+    "Únete primero a un canal de voz.",
+    "Entra a un canal de voz antes de usar este comando.",
+    "No estás en ningún canal de voz.",
 ]
 
 ERROR_BOT_NOT_IN_VOICE = [
-    "❌ No estoy en ningún canal de voz",
-    "❌ ¡Ups! No estoy conectado a voice",
-    "❌ Primero conéctame con !play",
-    "❌ No estoy en un canal todavía",
+    "No estoy en ningún canal de voz.",
+    "No estoy conectado a voz.",
+    "Primero conéctame con !play.",
+    "Todavía no estoy en un canal de voz.",
 ]
 
 ERROR_DIFFERENT_CHANNEL = [
-    "❌ ¡Eh! Estoy en otro canal de voz",
-    "❌ Ya estoy ocupado en otro voice channel",
-    "❌ Ven al canal donde estoy o espera a que termine",
-    "❌ Estoy en otro canal, no puedo estar en dos a la vez",
+    "Estoy en otro canal de voz.",
+    "Ya estoy conectado en otro canal.",
+    "Ven al canal donde estoy o espera a que termine.",
+    "No puedo estar en dos canales de voz a la vez.",
 ]
 
 ERROR_NOTHING_PLAYING = [
-    "❌ No hay nada sonando ahora mismo",
-    "❌ Silencio total... no estoy reproduciendo nada",
-    "❌ No hay música activa",
-    "❌ La playlist está en silencio",
+    "No hay nada sonando ahora mismo.",
+    "No estoy reproduciendo nada.",
+    "No hay música activa en este momento.",
+    "La reproducción está parada.",
 ]
 
 ERROR_ALREADY_PAUSED = [
-    "❌ Ya está en pausa, ¡relájate!",
-    "❌ La música ya estaba pausada",
-    "❌ Ya estamos en pausa, no insistas",
-    "❌ Doble pausa no existe 😅",
+    "La música ya está en pausa.",
+    "Ya estaba pausada.",
+    "La reproducción ya se encuentra en pausa.",
+    "Ya está pausado.",
 ]
 
 ERROR_NOT_PAUSED = [
-    "❌ La música no está pausada",
-    "❌ ¡Ya está sonando! No hay nada que resumir",
-    "❌ Está activa, no necesita resume",
-    "❌ No está en pausa, tranqui",
+    "La música no está pausada.",
+    "Ya está sonando, no hace falta reanudar.",
+    "La reproducción está activa, no está en pausa.",
+    "No hay ninguna canción pausada.",
 ]
 
 ERROR_VIDEO_NOT_FOUND = [
-    "❌ No encontré ese video... ¿seguro del nombre?",
-    "❌ ¡Ups! No encuentro esa canción en YouTube",
-    "❌ Nada encontrado. Prueba con otro término",
-    "❌ Error 404: Canción no encontrada 🤷",
+    "No encontré ese video. Revisa el nombre o enlace.",
+    "No encuentro esa canción en YouTube.",
+    "Sin resultados. Prueba con otro término.",
+    "Canción no encontrada.",
+]
+
+ERROR_AUDIO_UNAVAILABLE = [
+    "No pude sacar el audio de esa canción. Prueba otra vez en un rato.",
+    "YouTube no deja reproducir ese video ahora mismo. Prueba con otro.",
+    "No consigo el audio de ese video. Inténtalo más tarde.",
+    "No se pudo obtener el audio desde YouTube.",
 ]
 
 ERROR_QUEUE_EMPTY = [
-    "❌ La cola está vacía, no hay nada que hacer",
-    "❌ No hay canciones en la lista todavía",
-    "❌ Cola vacía. Añade canciones con !play",
-    "❌ Silencio... añade música primero",
+    "La cola está vacía, no hay nada que hacer.",
+    "Todavía no hay canciones en la lista.",
+    "Cola vacía. Añade canciones con !play.",
+    "No hay música en la cola.",
 ]
 
 ERROR_INVALID_INDEX = [
-    "❌ Ese número no existe en la cola",
-    "❌ ¡Fuera de rango! Elige un número válido",
-    "❌ No hay canción en esa posición",
-    "❌ Índice inválido. Revisa con !queue",
+    "Ese número no existe en la cola.",
+    "Fuera de rango. Elige un número válido.",
+    "No hay canción en esa posición.",
+    "Índice inválido. Revisa la lista con !queue.",
 ]
 
 ERROR_UNEXPECTED = [
-    "❌ ¡Uy! Algo salió mal... culpa mía 😅",
-    "❌ Error inesperado. Lo siento, intentémoslo otra vez",
-    "❌ ¡Ups! Hubo un problema técnico",
-    "❌ Algo se rompió... pero lo arreglaremos",
+    "Algo salió mal al procesar el comando.",
+    "Error inesperado. Inténtalo de nuevo.",
+    "Hubo un problema técnico al ejecutar la acción.",
+    "Ocurrió un error inesperado.",
 ]
 
 ERROR_INVALID_SPEED = [
-    "❌ Velocidad inválida. Usa un número entre 0.25 y 2.0",
-    "❌ ¡Eso es demasiado! Valores: 0.25 - 2.0",
-    "❌ Fuera de rango. Velocidad: 0.25x a 2.0x",
-    "❌ No puedo hacer eso. Rango: 0.25 - 2.0",
+    "Velocidad inválida. Usa un número entre 0.25 y 2.0.",
+    "Valor fuera de rango. La velocidad debe estar entre 0.25 y 2.0.",
+    "Velocidad fuera de rango (0.25x a 2.0x).",
+    "Usa un valor de velocidad entre 0.25 y 2.0.",
 ]
 
 ERROR_INVALID_VOLUME = [
-    "❌ Volumen inválido. Usa un número entre 0 y 200",
-    "❌ ¡Eso es mucho/poco! Valores: 0-200",
-    "❌ Fuera de rango. Volumen: 0 a 200",
-    "❌ No puedo ajustarlo así. Rango: 0-200",
+    "Volumen inválido. Usa un número entre 0 y 200.",
+    "Valor fuera de rango. El volumen debe estar entre 0 y 200.",
+    "Volumen fuera de rango (0 a 200).",
+    "Usa un volumen entre 0 y 200.",
 ]
 
 ERROR_VOICE_E2EE_REQUIRED = [
-    "❌ No puedo entrar a ese canal: Discord exige E2EE/DAVE y este bot aún no lo soporta.",
-    "❌ Conexión de voz rechazada: el canal requiere cifrado E2EE/DAVE.",
-    "❌ No se pudo conectar al voice: Discord pide protocolo E2EE/DAVE.",
-    "❌ Ese canal usa E2EE/DAVE obligatorio. Necesito soporte de voz actualizado.",
+    "No puedo entrar a ese canal: Discord exige E2EE/DAVE y este bot no tiene soporte activo.",
+    "Conexión de voz rechazada: el canal requiere cifrado E2EE/DAVE.",
+    "No se pudo conectar a voz: Discord exige el protocolo E2EE/DAVE.",
+    "Ese canal usa E2EE/DAVE obligatorio y requiere soporte de voz actualizado.",
 ]
 
 SPEED_CHANGED = [
-    "⚡ ¡Velocidad cambiada a {speed}x! Reiniciando canción...",
-    "⚡ ¡Ahora a {speed}x! Preparando reproducción...",
-    "⚡ ¡Modo {speed}x activado! Comenzando de nuevo...",
-    "⚡ ¡Velocidad ajustada a {speed}x! Reseteando...",
+    "Velocidad cambiada a {speed}x. Reiniciando canción...",
+    "Velocidad ajustada a {speed}x. Reiniciando reproducción...",
+    "Velocidad en {speed}x. Volviendo a empezar la canción...",
+    "Modo {speed}x activado. Reiniciando canción...",
 ]
 
 VOLUME_CHANGED = [
-    "🔊 ¡Volumen ajustado a {volume}%!",
-    "🔊 ¡Ahora al {volume}%! Que suene bien",
-    "🔊 ¡Volumen en {volume}%! Perfecto",
-    "🔊 ¡Nivel {volume}%! Listo",
+    "Volumen ajustado a {volume}%.",
+    "Volumen en {volume}%.",
+    "Nivel de volumen cambiado a {volume}%.",
+    "Volumen configurado al {volume}%.",
 ]
 
 

@@ -9,10 +9,19 @@ from __future__ import annotations
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import discord
 import pytest
 from discord.ext import commands
 
-from bot.main import create_bot, load_extensions, main, setup_logging
+from bot.main import (
+    MusicBot,
+    MyHelp,
+    create_bot,
+    load_extensions,
+    load_opus,
+    main,
+    setup_logging,
+)
 
 
 class TestSetupLogging:
@@ -141,13 +150,344 @@ class TestMain:
         assert exc_info.value.code == 1
         mock_setup_logging.assert_called_once()
 
-    # Test removed: testing main() directly with asyncio.run is complex
-    # The individual components (setup_logging, create_bot, load_extensions)
-    # are already tested separately above
-    #
-    # Note: Event handlers (on_command_error, on_voice_state_update, on_ready)
-    # are not tested here because:
-    # 1. They are simple wrappers around discord.py internal event system
-    # 2. Testing them requires mocking complex discord.py internals (bot.loop, event dispatch)
-    # 3. The actual business logic they contain is minimal (just error messages and checks)
-    # 4. Integration tests would be more appropriate for testing the full event flow
+    @patch("bot.main.load_opus")
+    @patch("bot.main.create_bot")
+    @patch("bot.main.load_dotenv")
+    @patch("bot.main.os.getenv", return_value="fake-token")
+    @patch("bot.main.setup_logging")
+    def test_main_runs_bot_successfully(
+        self,
+        mock_setup_logging: MagicMock,
+        mock_getenv: MagicMock,
+        mock_load_dotenv: MagicMock,
+        mock_create_bot: MagicMock,
+        mock_load_opus: MagicMock,
+    ) -> None:
+        """Test main configures logging, loads opus and runs bot."""
+        bot_instance = MagicMock()
+        mock_create_bot.return_value = bot_instance
+
+        main()
+
+        mock_setup_logging.assert_called_once()
+        mock_load_opus.assert_called_once()
+        mock_load_dotenv.assert_called_once()
+        bot_instance.run.assert_called_once_with("fake-token", log_handler=None)
+
+    @patch("bot.main.load_opus")
+    @patch("bot.main.create_bot")
+    @patch("bot.main.load_dotenv")
+    @patch("bot.main.os.getenv", return_value="invalid-token")
+    @patch("bot.main.setup_logging")
+    def test_main_login_failure_exits(
+        self,
+        mock_setup_logging: MagicMock,
+        mock_getenv: MagicMock,
+        mock_load_dotenv: MagicMock,
+        mock_create_bot: MagicMock,
+        mock_load_opus: MagicMock,
+    ) -> None:
+        """Test main exits with code 1 on LoginFailure."""
+        bot_instance = MagicMock()
+        bot_instance.run.side_effect = discord.LoginFailure("bad token")
+        mock_create_bot.return_value = bot_instance
+
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+
+        assert exc_info.value.code == 1
+
+    @patch("bot.main.load_opus")
+    @patch("bot.main.create_bot")
+    @patch("bot.main.load_dotenv")
+    @patch("bot.main.os.getenv", return_value="fake-token")
+    @patch("bot.main.setup_logging")
+    def test_main_keyboard_interrupt_exits_cleanly(
+        self,
+        mock_setup_logging: MagicMock,
+        mock_getenv: MagicMock,
+        mock_load_dotenv: MagicMock,
+        mock_create_bot: MagicMock,
+        mock_load_opus: MagicMock,
+    ) -> None:
+        """Test main handles KeyboardInterrupt without sys.exit(1)."""
+        bot_instance = MagicMock()
+        bot_instance.run.side_effect = KeyboardInterrupt()
+        mock_create_bot.return_value = bot_instance
+
+        main()
+
+    @patch("bot.main.load_opus")
+    @patch("bot.main.create_bot")
+    @patch("bot.main.load_dotenv")
+    @patch("bot.main.os.getenv", return_value="fake-token")
+    @patch("bot.main.setup_logging")
+    def test_main_unexpected_error_exits(
+        self,
+        mock_setup_logging: MagicMock,
+        mock_getenv: MagicMock,
+        mock_load_dotenv: MagicMock,
+        mock_create_bot: MagicMock,
+        mock_load_opus: MagicMock,
+    ) -> None:
+        """Test main exits with code 1 on unexpected exception."""
+        bot_instance = MagicMock()
+        bot_instance.run.side_effect = RuntimeError("boom")
+        mock_create_bot.return_value = bot_instance
+
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+
+        assert exc_info.value.code == 1
+
+
+class TestLoadOpus:
+    """Tests for load_opus function."""
+
+    def test_load_opus_already_loaded(self) -> None:
+        """Skip loading when Opus is already loaded."""
+        with (
+            patch("bot.main.discord.opus.is_loaded", return_value=True),
+            patch("bot.main.discord.opus.load_opus") as mock_load,
+        ):
+            load_opus()
+            mock_load.assert_not_called()
+
+    def test_load_opus_loads_first_available_library(self) -> None:
+        """Load first working library from candidate list."""
+        with (
+            patch("bot.main.discord.opus.is_loaded", return_value=False),
+            patch(
+                "bot.main.discord.opus.load_opus",
+                side_effect=[OSError("missing"), None],
+            ) as mock_load,
+            patch("bot.main.sys.platform", "linux"),
+        ):
+            load_opus()
+            assert mock_load.call_count == 2
+
+    def test_load_opus_logs_error_when_unavailable_on_linux(self, caplog) -> None:
+        """Log install instructions when no Opus library can be loaded."""
+        with (
+            patch("bot.main.discord.opus.is_loaded", return_value=False),
+            patch(
+                "bot.main.discord.opus.load_opus",
+                side_effect=OSError("not found"),
+            ),
+            patch("bot.main.sys.platform", "linux"),
+            caplog.at_level(logging.ERROR),
+        ):
+            load_opus()
+            assert "Could not load Opus library automatically" in caplog.text
+
+    def test_load_opus_windows_auto_downloads_dll(self, tmp_path) -> None:
+        """On Windows, download and load Opus DLL when system libraries fail."""
+        with (
+            patch("bot.main.discord.opus.is_loaded", return_value=False),
+            patch(
+                "bot.main.discord.opus.load_opus",
+                side_effect=[OSError("missing")] * 6 + [None],
+            ) as mock_load,
+            patch("bot.main.sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
+            patch("pathlib.Path.cwd", return_value=tmp_path),
+            patch("urllib.request.urlretrieve") as mock_download,
+        ):
+            load_opus()
+            mock_download.assert_called_once()
+            assert mock_load.call_count == 7
+
+    def test_load_opus_windows_logs_manual_instructions_on_failure(
+        self, tmp_path, caplog
+    ) -> None:
+        """On Windows, log manual fix steps if auto-download also fails."""
+        with (
+            patch("bot.main.discord.opus.is_loaded", return_value=False),
+            patch(
+                "bot.main.discord.opus.load_opus",
+                side_effect=OSError("missing"),
+            ),
+            patch("bot.main.sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
+            patch("pathlib.Path.cwd", return_value=tmp_path),
+            patch(
+                "urllib.request.urlretrieve",
+                side_effect=OSError("network error"),
+            ),
+            caplog.at_level(logging.ERROR),
+        ):
+            load_opus()
+            assert "MANUAL FIX" in caplog.text
+
+
+class TestMyHelp:
+    """Tests for custom MyHelp command."""
+
+    @pytest.mark.asyncio
+    async def test_send_bot_help_builds_embed_skipping_hidden(self) -> None:
+        """Send embed containing only non-hidden commands."""
+        help_cmd = MyHelp()
+        ctx = MagicMock()
+        ctx.send = AsyncMock()
+
+        visible_cmd = MagicMock()
+        visible_cmd.hidden = False
+        visible_cmd.name = "play"
+        visible_cmd.help = "Reproduce una canción"
+
+        hidden_cmd = MagicMock()
+        hidden_cmd.hidden = True
+        hidden_cmd.name = "secret"
+        hidden_cmd.help = "Hidden"
+
+        ctx.bot = MagicMock()
+        ctx.bot.commands = [visible_cmd, hidden_cmd]
+        help_cmd.context = ctx
+
+        await help_cmd.send_bot_help({})
+
+        ctx.send.assert_awaited_once()
+        embed = ctx.send.call_args.kwargs["embed"]
+        assert isinstance(embed, discord.Embed)
+        assert len(embed.fields) == 1
+        assert embed.fields[0].name == "!play"
+
+
+class TestBotEventsAndSetupHook:
+    """Tests for MusicBot.setup_hook and registered bot events."""
+
+    @pytest.mark.asyncio
+    async def test_setup_hook_loads_extensions(self) -> None:
+        """setup_hook delegates to load_extensions."""
+        bot = create_bot()
+        assert isinstance(bot, MusicBot)
+        with patch("bot.main.load_extensions", new_callable=AsyncMock) as mock_load:
+            await bot.setup_hook()
+            mock_load.assert_awaited_once_with(bot)
+
+    @pytest.mark.asyncio
+    async def test_on_ready_sets_presence(self) -> None:
+        """on_ready updates bot presence."""
+        bot = create_bot()
+        bot.change_presence = AsyncMock()
+        on_ready = bot.on_ready
+
+        await on_ready()
+
+        bot.change_presence.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error", "expected_substring", "expects_help"),
+        [
+            (commands.CommandNotFound(), None, False),
+            (
+                commands.MissingRequiredArgument(MagicMock(name="query")),
+                "Falta el argumento requerido",
+                True,
+            ),
+            (commands.BadArgument("bad value"), "Argumento inválido", True),
+            (commands.CheckFailure("denied"), "No tienes permiso", False),
+            (
+                commands.CommandOnCooldown(
+                    commands.Cooldown(1, 5.0), 3.5, commands.BucketType.default
+                ),
+                "cooldown",
+                False,
+            ),
+            (commands.CommandError("unexpected"), "error inesperado", False),
+        ],
+    )
+    async def test_on_command_error_handlers(
+        self,
+        mock_ctx: MagicMock,
+        error: commands.CommandError,
+        expected_substring: str | None,
+        expects_help: bool,
+    ) -> None:
+        """on_command_error responds appropriately for each error type."""
+        bot = create_bot()
+        on_command_error = bot.on_command_error
+
+        await on_command_error(mock_ctx, error)
+
+        if expected_substring is None:
+            mock_ctx.send.assert_not_called()
+        else:
+            mock_ctx.send.assert_awaited_once()
+            assert expected_substring in mock_ctx.send.call_args.args[0]
+
+        if expects_help:
+            mock_ctx.send_help.assert_awaited_once_with(mock_ctx.command)
+        else:
+            mock_ctx.send_help.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_on_voice_state_update_disconnects_and_cleans_up_when_alone(
+        self,
+    ) -> None:
+        """Bot disconnects and cleans up guild queue when left alone in voice."""
+        bot = create_bot()
+        bot_user = MagicMock()
+        bot_user.id = 999
+
+        voice_channel = MagicMock(spec=discord.VoiceChannel)
+        voice_channel.members = [bot_user]
+
+        voice_client = MagicMock(spec=discord.VoiceClient)
+        voice_client.channel = voice_channel
+        voice_client.disconnect = AsyncMock()
+
+        member = MagicMock(spec=discord.Member)
+        member.id = 123
+        member.guild = MagicMock(spec=discord.Guild)
+        member.guild.id = 42
+        member.guild.name = "Test Guild"
+        member.guild.voice_client = voice_client
+
+        music_cog = MagicMock()
+        music_cog.cleanup_guild = MagicMock()
+
+        on_voice_state_update = bot.on_voice_state_update
+        with (
+            patch.object(
+                type(bot), "user", new_callable=lambda: property(lambda self: bot_user)
+            ),
+            patch.object(bot, "get_cog", return_value=music_cog),
+        ):
+            await on_voice_state_update(member, MagicMock(), MagicMock())
+
+        music_cog.cleanup_guild.assert_called_once_with(42)
+        voice_client.disconnect.assert_awaited_once_with(force=False)
+
+    @pytest.mark.asyncio
+    async def test_on_voice_state_update_ignores_bot_or_non_empty_channel(
+        self,
+    ) -> None:
+        """Bot does not disconnect if event is for itself or others remain."""
+        bot = create_bot()
+        bot_user = MagicMock()
+        bot_user.id = 999
+
+        member_self = MagicMock(spec=discord.Member)
+        member_self.id = 999
+
+        voice_channel = MagicMock(spec=discord.VoiceChannel)
+        voice_channel.members = [bot_user, MagicMock()]
+        voice_client = MagicMock(spec=discord.VoiceClient)
+        voice_client.channel = voice_channel
+        voice_client.disconnect = AsyncMock()
+
+        member_other = MagicMock(spec=discord.Member)
+        member_other.id = 123
+        member_other.guild = MagicMock(spec=discord.Guild)
+        member_other.guild.voice_client = voice_client
+
+        on_voice_state_update = bot.on_voice_state_update
+        with patch.object(
+            type(bot), "user", new_callable=lambda: property(lambda self: bot_user)
+        ):
+            await on_voice_state_update(member_self, MagicMock(), MagicMock())
+            await on_voice_state_update(member_other, MagicMock(), MagicMock())
+
+        voice_client.disconnect.assert_not_called()

@@ -1,29 +1,20 @@
-# Testing Guide
+# Testing guide
 
-This document provides comprehensive information about testing the Discord Music Bot.
+How to run, write, and maintain tests for the Discord Music Bot.
 
-## Table of Contents
+## Quick start
 
-- [Quick Start](#quick-start)
-- [Test Structure](#test-structure)
-- [Running Tests](#running-tests)
-- [Writing Tests](#writing-tests)
-- [Coverage Reports](#coverage-reports)
-- [Continuous Integration](#continuous-integration)
-
-## Quick Start
-
-### Install Test Dependencies
+### Install test dependencies
 
 ```bash
 # Install all development dependencies including pytest
-uv sync --extra dev
+uv sync --group dev
 
-# Or install individually
+# Or add packages individually
 uv add --dev pytest pytest-asyncio pytest-cov pytest-mock
 ```
 
-### Run All Tests
+### Run all tests
 
 ```bash
 # Run all tests
@@ -36,7 +27,7 @@ uv run pytest -v
 uv run pytest --cov=src --cov-report=html
 ```
 
-## Test Structure
+## Test structure
 
 ```
 tests/
@@ -49,21 +40,21 @@ tests/
 └── test_utils.py            # Tests for utility functions
 ```
 
-### Test Coverage by Module
+### Coverage targets by module
 
-| Module | Test File | Coverage Target | Test Count |
-|--------|-----------|-----------------|------------|
-| `bot.main` | `test_main.py` | 85%+ | 15+ tests |
-| `bot.music_cog` | `test_music_cog.py` | 80%+ | 40+ tests |
-| `bot.queue_manager` | `test_queue_manager.py` | 95%+ | 25+ tests |
-| `bot.youtube_client` | `test_youtube_client.py` | 90%+ | 12+ tests |
-| `bot.utils` | `test_utils.py` | 100% | 15+ tests |
+| Module | Test file | Coverage target |
+|--------|-----------|-----------------|
+| `bot.main` | `test_main.py` | 85%+ |
+| `bot.music_cog` | `test_music_cog.py` | 80%+ |
+| `bot.queue_manager` | `test_queue_manager.py` | 95%+ |
+| `bot.youtube_client` | `test_youtube_client.py` | 90%+ |
+| `bot.utils` | `test_utils.py` | 100% |
 
-**Overall Target: 85%+ code coverage**
+Overall target: 85%+ code coverage (current suite exceeds 90%).
 
-## Running Tests
+## Running tests
 
-### Basic Commands
+### Basic commands
 
 ```bash
 # Run all tests
@@ -82,7 +73,7 @@ uv run pytest tests/test_utils.py::TestFormatDuration::test_format_duration_zero
 uv run pytest -k "test_play"
 ```
 
-### Verbose Output
+### Verbose output
 
 ```bash
 # Verbose output with test names
@@ -98,7 +89,7 @@ uv run pytest -l
 uv run pytest -s
 ```
 
-### Coverage Reports
+### Coverage reports
 
 ```bash
 # Run with coverage report in terminal
@@ -119,8 +110,6 @@ uv run pytest --cov=src --cov-report=term-missing
 
 ### Markers
 
-Tests are organized with markers for selective execution:
-
 ```bash
 # Run only unit tests
 uv run pytest -m unit
@@ -135,7 +124,7 @@ uv run pytest -m asyncio
 uv run pytest -m "not slow"
 ```
 
-### Parallel Execution
+### Parallel execution
 
 ```bash
 # Install pytest-xdist
@@ -148,17 +137,12 @@ uv run pytest -n auto
 uv run pytest -n 4
 ```
 
-## Writing Tests
+## Writing tests
 
-### Test Naming Conventions
+### Naming conventions
 
-Follow these naming conventions for consistency:
+Use `test_<module_name>.py` for files, `Test<FeatureName>` for classes, and `test_<function_name>_<scenario>` for functions.
 
-- **Test files**: `test_<module_name>.py`
-- **Test classes**: `Test<FeatureName>`
-- **Test functions**: `test_<function_name>_<scenario>`
-
-Examples:
 ```python
 # Good
 def test_format_duration_zero_seconds() -> None:
@@ -175,23 +159,18 @@ def test1() -> None:
     ...
 ```
 
-### Using Fixtures
+### Using fixtures
 
-Fixtures are defined in `conftest.py` and available to all tests:
+Shared fixtures live in `tests/conftest.py`:
 
 ```python
-import pytest
-
 def test_example(mock_ctx, mock_bot, sample_video_info):
     """Test using shared fixtures."""
-    # mock_ctx, mock_bot, and sample_video_info are automatically injected
     assert mock_ctx.bot == mock_bot
     assert sample_video_info["title"] == "Test Song Title"
 ```
 
-### Testing Async Functions
-
-Use `@pytest.mark.asyncio` decorator for async tests:
+### Testing async functions
 
 ```python
 import pytest
@@ -203,41 +182,25 @@ async def test_async_function() -> None:
     assert result is not None
 ```
 
-### Mocking Discord Components
+### Mocking Discord components
 
 ```python
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 @pytest.mark.asyncio
 async def test_play_command(mock_ctx, mock_voice_client):
     """Test play command with mocked Discord components."""
     mock_ctx.voice_client = mock_voice_client
     mock_voice_client.is_playing.return_value = False
-    
-    # Mock YouTube extraction
+
     with patch.object(youtube_client, 'extract_info') as mock_extract:
         mock_extract.return_value = {"title": "Test Song", ...}
         await music_cog.play(mock_ctx, query="test")
-    
-    # Verify interactions
+
     mock_ctx.send.assert_called_once()
 ```
 
-### Testing Error Handling
-
-```python
-@pytest.mark.asyncio
-async def test_error_handling():
-    """Test that errors are handled gracefully."""
-    with patch.object(client, 'extract_info', side_effect=Exception("Error")):
-        result = await client.extract_info("query")
-    
-    assert result is None  # Should return None on error
-```
-
-### Parametrized Tests
-
-Use `@pytest.mark.parametrize` for testing multiple inputs:
+### Parametrized tests
 
 ```python
 import pytest
@@ -253,26 +216,9 @@ def test_format_duration_parametrized(seconds: int, expected: str) -> None:
     assert format_duration(seconds) == expected
 ```
 
-## Coverage Reports
+## Coverage configuration
 
-### Viewing Coverage
-
-After running tests with coverage:
-
-```bash
-# Generate HTML report
-uv run pytest --cov=src --cov-report=html
-
-# Open in browser (Windows)
-start htmlcov/index.html
-
-# Open in browser (Linux/Mac)
-open htmlcov/index.html
-```
-
-### Coverage Configuration
-
-Coverage settings are in `pyproject.toml`:
+Coverage settings live in `pyproject.toml`:
 
 ```toml
 [tool.coverage.run]
@@ -288,19 +234,11 @@ exclude_lines = [
 ]
 ```
 
-### Excluding Code from Coverage
+To exclude debug-only helpers from coverage, mark them with `# pragma: no cover`.
 
-```python
-def debug_function():  # pragma: no cover
-    """This function is excluded from coverage."""
-    print("Debug info")
-```
+## Continuous integration
 
-## Continuous Integration
-
-### GitHub Actions Example
-
-Create `.github/workflows/tests.yml`:
+Example `.github/workflows/tests.yml`:
 
 ```yaml
 name: Tests
@@ -310,187 +248,73 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
-    
+
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Install uv
       uses: astral-sh/setup-uv@v1
-    
+
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
-    
+
     - name: Install dependencies
-      run: uv sync --extra dev
-    
+      run: uv sync --group dev
+
     - name: Run tests with coverage
       run: uv run pytest --cov=src --cov-report=xml
-    
+
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v3
       with:
         file: ./coverage.xml
 ```
 
-## Best Practices
+## Conventions
 
-### 1. Test Independence
-
-Each test should be independent and not rely on other tests:
-
-```python
-# Good - uses fixture for clean state
-def test_add_song(guild_queue):
-    guild_queue.add(song)
-    assert guild_queue.size == 1
-
-# Bad - relies on previous test state
-def test_add_song():
-    global_queue.add(song)  # Depends on global state
-```
-
-### 2. Arrange-Act-Assert Pattern
-
-Structure tests clearly:
-
-```python
-def test_example():
-    # Arrange - Set up test data
-    queue = GuildQueue(123)
-    song = Song(...)
-    
-    # Act - Perform the action
-    queue.add(song)
-    
-    # Assert - Verify the result
-    assert queue.size == 1
-```
-
-### 3. Test One Thing
-
-Each test should verify one specific behavior:
-
-```python
-# Good - tests one behavior
-def test_pause_when_playing():
-    voice_client.is_playing.return_value = True
-    await music_cog.pause(ctx)
-    voice_client.pause.assert_called_once()
-
-# Bad - tests multiple behaviors
-def test_pause_and_resume():
-    await music_cog.pause(ctx)
-    await music_cog.resume(ctx)
-    # Testing too much in one test
-```
-
-### 4. Use Descriptive Names
-
-Test names should describe what is being tested:
-
-```python
-# Good
-def test_play_command_adds_song_to_queue_when_not_playing():
-    ...
-
-# Bad
-def test_play():
-    ...
-```
-
-### 5. Mock External Dependencies
-
-Always mock external services:
-
-```python
-# Good - mocks yt-dlp
-with patch.object(youtube_client._ydl, 'extract_info'):
-    result = await youtube_client.extract_info("query")
-
-# Bad - makes real network request
-result = await youtube_client.extract_info("query")
-```
+- Keep tests independent by using fixtures instead of shared mutable state.
+- Follow Arrange-Act-Assert and verify one behavior per test.
+- Mock external services (Discord, `yt-dlp`) so tests never depend on the network.
 
 ## Troubleshooting
 
-### Common Issues
-
-**Issue: Tests hang on async functions**
+Tests hang on async functions:
 ```bash
-# Solution: Ensure pytest-asyncio is installed and asyncio_mode is set
 uv add --dev pytest-asyncio
-# Check pytest.ini has: asyncio_mode = auto
+# Verify asyncio_mode = "auto" in pyproject.toml
 ```
 
-**Issue: Import errors**
+Import errors:
 ```bash
-# Solution: Install the package in development mode
 uv sync
 ```
 
-**Issue: Coverage not working**
+Coverage not working:
 ```bash
-# Solution: Ensure pytest-cov is installed
 uv add --dev pytest-cov
-
-# Run with explicit source
 uv run pytest --cov=src/bot
 ```
 
-**Issue: Fixtures not found**
-```bash
-# Solution: Ensure conftest.py is in tests/ directory
-# and tests/__init__.py exists
-```
+Fixtures not found: check that `tests/conftest.py` and `tests/__init__.py` exist.
 
-## Additional Resources
+## References
 
-- [pytest Documentation](https://docs.pytest.org/)
-- [pytest-asyncio Documentation](https://pytest-asyncio.readthedocs.io/)
-- [pytest-cov Documentation](https://pytest-cov.readthedocs.io/)
-- [discord.py Testing Guide](https://discordpy.readthedocs.io/en/stable/testing.html)
+- [pytest documentation](https://docs.pytest.org/)
+- [pytest-asyncio documentation](https://pytest-asyncio.readthedocs.io/)
+- [pytest-cov documentation](https://pytest-cov.readthedocs.io/)
+- [discord.py testing guide](https://discordpy.readthedocs.io/en/stable/testing.html)
 
-## Test Maintenance
-
-### Running Tests Before Commit
+## Before committing
 
 ```bash
-# Run full test suite with coverage
+# Full suite with missing lines
 uv run pytest --cov=src --cov-report=term-missing
 
-# Run only fast tests
-uv run pytest -m "not slow"
-
-# Run with fail-fast (stop on first failure)
+# Stop on first failure
 uv run pytest -x
-```
 
-### Updating Tests
-
-When modifying code:
-
-1. Run existing tests to ensure they still pass
-2. Add new tests for new functionality
-3. Update tests if behavior changes
-4. Ensure coverage doesn't decrease
-
-### Performance
-
-```bash
 # Show slowest tests
 uv run pytest --durations=10
-
-# Profile test execution
-uv run pytest --profile
-```
-
----
-
-**Target Coverage: 85%+**
-
-Current coverage can be checked by running:
-```bash
-uv run pytest --cov=src --cov-report=term-missing
 ```

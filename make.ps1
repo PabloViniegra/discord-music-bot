@@ -47,7 +47,7 @@ function Install {
 
 function Install-Dev {
     Write-Host "Installing with dev dependencies..." -ForegroundColor Cyan
-    uv sync --extra dev
+    uv sync --group dev
 }
 
 function Run-Tests {

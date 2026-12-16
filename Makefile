@@ -1,7 +1,7 @@
 # Makefile for Discord Music Bot
 # Provides convenient commands for development and testing
 
-.PHONY: help install test test-cov test-watch lint format type-check clean run
+.PHONY: help install install-dev test test-cov test-fast lint format type-check check-all clean run
 
 # Default target
 help:
@@ -14,7 +14,6 @@ help:
 	@echo "Testing:"
 	@echo "  make test          Run all tests"
 	@echo "  make test-cov      Run tests with coverage report"
-	@echo "  make test-watch    Run tests in watch mode"
 	@echo "  make test-fast     Run tests without coverage"
 	@echo ""
 	@echo "Code Quality:"
@@ -34,7 +33,7 @@ install:
 	uv sync
 
 install-dev:
-	uv sync --extra dev
+	uv sync --group dev
 
 # Testing
 test:
@@ -44,9 +43,6 @@ test-cov:
 	uv run pytest --cov=src --cov-report=html --cov-report=term-missing
 	@echo ""
 	@echo "Coverage report generated in htmlcov/index.html"
-
-test-watch:
-	uv run pytest-watch
 
 test-fast:
 	uv run pytest -v --no-cov

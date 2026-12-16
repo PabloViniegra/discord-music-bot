@@ -1,7 +1,8 @@
 """Test yt-dlp directly to see what URL it provides."""
 
-import yt_dlp
 import subprocess
+
+import yt_dlp
 
 YTDL_OPTIONS = {
     "format": "bestaudio/best",
@@ -38,14 +39,14 @@ with yt_dlp.YoutubeDL(YTDL_OPTIONS) as ydl:
         ]
         if audio_formats:
             best_audio = audio_formats[-1]
-            print(f"\nBest audio format:")
+            print("\nBest audio format:")
             print(f"  Format ID: {best_audio.get('format_id')}")
             print(f"  Extension: {best_audio.get('ext')}")
             print(f"  Audio codec: {best_audio.get('acodec')}")
             print(f"  Audio bitrate: {best_audio.get('abr', 'unknown')}")
 
             # Try with yt-dlp's get_url
-            print(f"\nTrying to play with yt-dlp's URL...")
+            print("\nTrying to play with yt-dlp's URL...")
             test_url = best_audio.get("url", audio_url)
 
             # Test with ffprobe first (less invasive)

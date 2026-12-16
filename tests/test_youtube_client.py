@@ -6,29 +6,88 @@ for extracting video information from YouTube.
 
 from __future__ import annotations
 
+import logging
+import shlex
+import time
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from yt_dlp.utils import DownloadError, UnsupportedError
 
-from bot.youtube_client import AUDIO_FORMATS, FFMPEG_OPTIONS, YDL_OPTIONS, YouTubeClient
+from bot.youtube_client import (
+    AUDIO_FORMATS,
+    FFMPEG_OPTIONS,
+    MAX_STREAM_WAIT_SECONDS,
+    YDL_OPTIONS,
+    AudioUnavailableError,
+    SongNotFoundError,
+    YouTubeClient,
+    YouTubeError,
+    YtDlpLogger,
+    get_ffmpeg_options_with_headers,
+)
+
+YOUTUBE_LOGGER = "discord_bot.youtube"
+
+
+def make_audio_format(**overrides: Any) -> dict[str, Any]:
+    """Build a direct opus audio format shaped like yt-dlp's.
+
+    Args:
+        **overrides: Fields to add or replace
+
+    Returns:
+        Format dictionary
+    """
+    fmt: dict[str, Any] = {
+        "format_id": "251",
+        "url": "https://example.com/opus",
+        "vcodec": "none",
+        "acodec": "opus",
+        "protocol": "https",
+        "ext": "webm",
+        "abr": 128,
+    }
+    fmt.update(overrides)
+    return fmt
+
+
+def make_video_data(**format_overrides: Any) -> dict[str, Any]:
+    """Build a yt-dlp video info dict with one direct audio format.
+
+    Args:
+        **format_overrides: Fields to add or replace in the audio format
+
+    Returns:
+        Video info dictionary
+    """
+    return {
+        "title": "Test Song Title",
+        "webpage_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "url": "https://example.com/video-level",
+        "http_headers": {"User-Agent": "video-level"},
+        "formats": [make_audio_format(**format_overrides)],
+    }
+
+
+@pytest.fixture
+def youtube_client() -> YouTubeClient:
+    """Create a YouTubeClient instance for testing.
+
+    Returns:
+        YouTubeClient instance
+    """
+    return YouTubeClient()
 
 
 class TestYouTubeClient:
     """Tests for YouTubeClient class."""
 
-    @pytest.fixture
-    def youtube_client(self) -> YouTubeClient:
-        """Create a YouTubeClient instance for testing.
-
-        Returns:
-            YouTubeClient instance
-        """
-        return YouTubeClient()
-
     def test_youtube_client_initialization(self, youtube_client: YouTubeClient) -> None:
         """Test YouTubeClient initialization."""
         assert youtube_client._ydl is not None
+        assert isinstance(youtube_client._ydl.params["logger"], YtDlpLogger)
 
     def test_get_ffmpeg_options(self, youtube_client: YouTubeClient) -> None:
         """Test getting FFmpeg options."""
@@ -51,7 +110,6 @@ class TestYouTubeClient:
                 "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
             )
 
-        assert result is not None
         assert result["title"] == "Test Song Title"
         assert result["url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
         assert result["audio_url"] == "https://example.com/audio.m4a"
@@ -76,17 +134,29 @@ class TestYouTubeClient:
         ):
             result = await youtube_client.extract_info("never gonna give you up")
 
-        assert result is not None
         assert result["title"] == "Test Song Title"
         assert "youtube.com" in result["url"]
 
     @pytest.mark.asyncio
+    async def test_extract_info_skips_empty_search_entries(
+        self, youtube_client: YouTubeClient, sample_ydl_data: dict[str, Any]
+    ) -> None:
+        """Use the first search entry yt-dlp actually resolved."""
+        search = {"entries": [None, sample_ydl_data], "_type": "playlist"}
+
+        with patch.object(youtube_client._ydl, "extract_info", return_value=search):
+            result = await youtube_client.extract_info("never gonna give you up")
+
+        assert result["title"] == "Test Song Title"
+
+    @pytest.mark.asyncio
     async def test_extract_info_no_data(self, youtube_client: YouTubeClient) -> None:
         """Test extraction when yt-dlp returns None."""
-        with patch.object(youtube_client._ydl, "extract_info", return_value=None):
-            result = await youtube_client.extract_info("invalid query")
-
-        assert result is None
+        with (
+            patch.object(youtube_client._ydl, "extract_info", return_value=None),
+            pytest.raises(SongNotFoundError),
+        ):
+            await youtube_client.extract_info("invalid query")
 
     @pytest.mark.asyncio
     async def test_extract_info_empty_search_results(
@@ -95,12 +165,13 @@ class TestYouTubeClient:
         """Test extraction when search returns no results."""
         empty_search = {"entries": [], "_type": "playlist"}
 
-        with patch.object(
-            youtube_client._ydl, "extract_info", return_value=empty_search
+        with (
+            patch.object(
+                youtube_client._ydl, "extract_info", return_value=empty_search
+            ),
+            pytest.raises(SongNotFoundError),
         ):
-            result = await youtube_client.extract_info("nonexistent video")
-
-        assert result is None
+            await youtube_client.extract_info("nonexistent video")
 
     @pytest.mark.asyncio
     async def test_extract_info_missing_fields(
@@ -110,7 +181,8 @@ class TestYouTubeClient:
         incomplete_data = {
             "title": "Test Video",
             "webpage_url": "https://youtube.com/watch?v=test",
-            # Missing: url, duration, thumbnail, uploader
+            "url": "https://example.com/audio",
+            # Missing: duration, thumbnail, uploader, http_headers, formats
         }
 
         with patch.object(
@@ -118,51 +190,88 @@ class TestYouTubeClient:
         ):
             result = await youtube_client.extract_info("test query")
 
-        assert result is not None
         assert result["title"] == "Test Video"
         assert result["url"] == "https://youtube.com/watch?v=test"
+        assert result["audio_url"] == "https://example.com/audio"
         # Should have defaults for missing fields
-        assert result["audio_url"] == ""
         assert result["duration"] == 0
         assert result["thumbnail"] == ""
         assert result["uploader"] == "Unknown"
+        assert result["http_headers"] == {}
+
+    @pytest.mark.asyncio
+    async def test_extract_info_without_audio_url(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """A video found without any playable URL is reported as no audio."""
+        data = {
+            "title": "Test Video",
+            "webpage_url": "https://youtube.com/watch?v=test",
+            "formats": [make_audio_format(url=None)],
+        }
+
+        with (
+            patch.object(youtube_client._ydl, "extract_info", return_value=data),
+            pytest.raises(AudioUnavailableError),
+        ):
+            await youtube_client.extract_info("test query")
 
     @pytest.mark.asyncio
     async def test_extract_info_exception_handling(
         self, youtube_client: YouTubeClient
     ) -> None:
-        """Test extraction handles exceptions gracefully."""
-        with patch.object(
-            youtube_client._ydl,
-            "extract_info",
-            side_effect=Exception("Network error"),
+        """Unexpected errors are wrapped in the base YouTubeError."""
+        with (
+            patch.object(
+                youtube_client._ydl,
+                "extract_info",
+                side_effect=Exception("Network error"),
+            ),
+            pytest.raises(YouTubeError) as excinfo,
         ):
-            result = await youtube_client.extract_info("test query")
+            await youtube_client.extract_info("test query")
 
-        assert result is None
+        assert excinfo.type is YouTubeError
+        assert str(excinfo.value.__cause__) == "Network error"
 
     @pytest.mark.asyncio
     async def test_extract_info_download_error(
+        self, youtube_client: YouTubeClient, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A yt-dlp DownloadError means the audio could not be obtained."""
+        error = DownloadError(
+            "ERROR: [youtube] dQw4w9WgXcQ: Requested format is not available"
+        )
+
+        with (
+            patch.object(youtube_client._ydl, "extract_info", side_effect=error),
+            pytest.raises(AudioUnavailableError) as excinfo,
+        ):
+            await youtube_client.extract_info("unavailable video")
+
+        assert excinfo.value.__cause__ is error
+        assert any(
+            record.levelno == logging.WARNING
+            and "unavailable video" in record.getMessage()
+            for record in caplog.records
+        )
+
+    @pytest.mark.asyncio
+    async def test_extract_info_unsupported_url(
         self, youtube_client: YouTubeClient
     ) -> None:
-        """Test extraction handles yt-dlp DownloadError."""
+        """An URL yt-dlp does not support is reported as not found."""
+        cause = UnsupportedError("https://example.com/page")
+        error = DownloadError(
+            "ERROR: Unsupported URL: https://example.com/page",
+            (UnsupportedError, cause, None),
+        )
 
-        # Create a mock DownloadError
-        class MockDownloadError(Exception):
-            """Mock DownloadError for testing."""
-
-            pass
-
-        MockDownloadError.__name__ = "DownloadError"
-
-        with patch.object(
-            youtube_client._ydl,
-            "extract_info",
-            side_effect=MockDownloadError("Video unavailable"),
+        with (
+            patch.object(youtube_client._ydl, "extract_info", side_effect=error),
+            pytest.raises(SongNotFoundError),
         ):
-            result = await youtube_client.extract_info("unavailable video")
-
-        assert result is None
+            await youtube_client.extract_info("https://example.com/page")
 
     @pytest.mark.asyncio
     async def test_extract_info_calls_ydl_correctly(
@@ -179,14 +288,42 @@ class TestYouTubeClient:
             # Verify yt-dlp was called with correct parameters
             mock_extract.assert_called_once_with(query, download=False)
 
+    @pytest.mark.asyncio
+    async def test_extract_info_uses_selected_format_headers(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """URL and headers come from the chosen audio format."""
+        data = make_video_data(http_headers={"User-Agent": "format-level"})
+
+        with patch.object(youtube_client._ydl, "extract_info", return_value=data):
+            result = await youtube_client.extract_info("test query")
+
+        assert result["audio_url"] == "https://example.com/opus"
+        assert result["http_headers"] == {"User-Agent": "format-level"}
+
+    @pytest.mark.asyncio
+    async def test_extract_info_falls_back_to_video_headers(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """Use the video-level headers when the format has none."""
+        data = make_video_data()
+
+        with patch.object(youtube_client._ydl, "extract_info", return_value=data):
+            result = await youtube_client.extract_info("test query")
+
+        assert result["audio_url"] == "https://example.com/opus"
+        assert result["http_headers"] == {"User-Agent": "video-level"}
+
     def test_ydl_options_configuration(self) -> None:
         """Test that YDL_OPTIONS are configured correctly."""
         assert YDL_OPTIONS["format"] == AUDIO_FORMATS
         assert YDL_OPTIONS["noplaylist"] is True
         assert YDL_OPTIONS["quiet"] is True
-        assert YDL_OPTIONS["no_warnings"] is True
         assert YDL_OPTIONS["default_search"] == "ytsearch"
         assert YDL_OPTIONS["extract_flat"] is False
+        assert YDL_OPTIONS["color"] == "never"
+        # yt-dlp picks the player clients: forcing one broke playback before
+        assert "extractor_args" not in YDL_OPTIONS
 
     def test_select_audio_format_prefers_opus_webm(
         self, youtube_client: YouTubeClient
@@ -256,3 +393,177 @@ class TestYouTubeClient:
         assert "options" in FFMPEG_OPTIONS
         assert "-reconnect 1" in FFMPEG_OPTIONS["before_options"]
         assert "-vn" in FFMPEG_OPTIONS["options"]
+
+
+class TestGetFreshStreamUrl:
+    """Tests for YouTubeClient.get_fresh_stream_url."""
+
+    VIDEO_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    @pytest.mark.asyncio
+    async def test_returns_stream_without_waiting(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """Return URL and headers at once when no wait is needed."""
+        data = make_video_data(http_headers={"User-Agent": "format-level"})
+
+        with (
+            patch.object(youtube_client._ydl, "extract_info", return_value=data),
+            patch("bot.youtube_client.asyncio.sleep", new=AsyncMock()) as sleep,
+        ):
+            result = await youtube_client.get_fresh_stream_url(self.VIDEO_URL)
+
+        assert result == {
+            "audio_url": "https://example.com/opus",
+            "http_headers": {"User-Agent": "format-level"},
+        }
+        sleep.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_waits_until_stream_is_available(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """Wait for available_at: YouTube answers 403 before that time."""
+        data = make_video_data(available_at=int(time.time()) + 5)
+
+        with (
+            patch.object(youtube_client._ydl, "extract_info", return_value=data),
+            patch("bot.youtube_client.asyncio.sleep", new=AsyncMock()) as sleep,
+        ):
+            result = await youtube_client.get_fresh_stream_url(self.VIDEO_URL)
+
+        assert result is not None
+        sleep.assert_awaited_once()
+        assert 3 < sleep.await_args.args[0] <= 5
+
+    @pytest.mark.asyncio
+    async def test_wait_is_capped(self, youtube_client: YouTubeClient) -> None:
+        """Never wait longer than MAX_STREAM_WAIT_SECONDS."""
+        data = make_video_data(available_at=int(time.time()) + 600)
+
+        with (
+            patch.object(youtube_client._ydl, "extract_info", return_value=data),
+            patch("bot.youtube_client.asyncio.sleep", new=AsyncMock()) as sleep,
+        ):
+            await youtube_client.get_fresh_stream_url(self.VIDEO_URL)
+
+        sleep.assert_awaited_once_with(MAX_STREAM_WAIT_SECONDS)
+
+    @pytest.mark.asyncio
+    async def test_no_wait_when_already_available(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """Do not wait when available_at is in the past."""
+        data = make_video_data(available_at=int(time.time()) - 10)
+
+        with (
+            patch.object(youtube_client._ydl, "extract_info", return_value=data),
+            patch("bot.youtube_client.asyncio.sleep", new=AsyncMock()) as sleep,
+        ):
+            result = await youtube_client.get_fresh_stream_url(self.VIDEO_URL)
+
+        assert result is not None
+        sleep.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_returns_none_on_download_error(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """Return None so the caller can fall back to the cached URL."""
+        error = DownloadError("ERROR: [youtube] dQw4w9WgXcQ: Video unavailable")
+
+        with patch.object(youtube_client._ydl, "extract_info", side_effect=error):
+            assert await youtube_client.get_fresh_stream_url(self.VIDEO_URL) is None
+
+    @pytest.mark.asyncio
+    async def test_returns_none_without_audio_url(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """Return None when the video has no playable URL."""
+        data = {"title": "Test Video", "formats": []}
+
+        with patch.object(youtube_client._ydl, "extract_info", return_value=data):
+            assert await youtube_client.get_fresh_stream_url(self.VIDEO_URL) is None
+
+
+class TestFfmpegOptionsWithHeaders:
+    """Tests for get_ffmpeg_options_with_headers."""
+
+    @pytest.mark.parametrize("headers", [None, {}])
+    def test_without_headers(self, headers: dict[str, str] | None) -> None:
+        """No headers means the plain streaming options."""
+        assert get_ffmpeg_options_with_headers(headers) == FFMPEG_OPTIONS
+
+    def test_headers_reach_ffmpeg_as_one_crlf_argument(self) -> None:
+        """discord.py shlex-splits before_options; headers must survive intact."""
+        headers = {
+            "User-Agent": 'Mozilla/5.0 (X11; Linux) "quoted" it\'s',
+            "Accept-Language": "en-us,en;q=0.5",
+        }
+
+        options = get_ffmpeg_options_with_headers(headers)
+        args = shlex.split(options["before_options"])
+
+        assert args[: args.index("-headers")] == shlex.split(
+            FFMPEG_OPTIONS["before_options"]
+        )
+        assert args[args.index("-headers") + 1] == (
+            'User-Agent: Mozilla/5.0 (X11; Linux) "quoted" it\'s\r\n'
+            "Accept-Language: en-us,en;q=0.5\r\n"
+        )
+        assert options["options"] == FFMPEG_OPTIONS["options"]
+
+
+class TestYtDlpLogger:
+    """Tests for the yt-dlp to logging adapter."""
+
+    def levels(self, caplog: pytest.LogCaptureFixture) -> list[int]:
+        """Return the levels logged by the YouTube logger.
+
+        Args:
+            caplog: Pytest log capture
+
+        Returns:
+            Log levels in order
+        """
+        return [r.levelno for r in caplog.records if r.name == YOUTUBE_LOGGER]
+
+    def test_debug_and_info_go_to_debug(self, caplog: pytest.LogCaptureFixture) -> None:
+        """yt-dlp progress chatter stays out of the normal log."""
+        caplog.set_level(logging.DEBUG, logger=YOUTUBE_LOGGER)
+        ytdlp_logger = YtDlpLogger()
+
+        ytdlp_logger.debug("[youtube] Extracting URL")
+        ytdlp_logger.info("[info] Downloading 1 format(s): 251")
+
+        assert self.levels(caplog) == [logging.DEBUG, logging.DEBUG]
+
+    def test_repeated_warning_logged_once_at_warning_level(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A warning repeated on every extraction is reported once."""
+        caplog.set_level(logging.DEBUG, logger=YOUTUBE_LOGGER)
+        ytdlp_logger = YtDlpLogger()
+
+        ytdlp_logger.warning("No supported JavaScript runtime could be found")
+        ytdlp_logger.warning("No supported JavaScript runtime could be found")
+        ytdlp_logger.warning("[youtube] abc: Some other warning")
+
+        assert self.levels(caplog) == [logging.WARNING, logging.DEBUG, logging.WARNING]
+
+    def test_remembered_warnings_are_bounded(self) -> None:
+        """The memory of seen warnings does not grow without limit."""
+        ytdlp_logger = YtDlpLogger()
+
+        for i in range(YtDlpLogger.MAX_REMEMBERED_WARNINGS + 5):
+            ytdlp_logger.warning(f"[youtube] video{i}: warning")
+
+        assert len(ytdlp_logger._seen_warnings) <= YtDlpLogger.MAX_REMEMBERED_WARNINGS
+
+    def test_error_logged_as_error(self, caplog: pytest.LogCaptureFixture) -> None:
+        """yt-dlp errors keep their level, including non-fatal ones."""
+        caplog.set_level(logging.DEBUG, logger=YOUTUBE_LOGGER)
+
+        YtDlpLogger().error("ERROR: [youtube] abc: Video unavailable")
+
+        assert self.levels(caplog) == [logging.ERROR]

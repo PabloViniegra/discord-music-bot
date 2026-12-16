@@ -95,7 +95,7 @@ class TestTruncateString:
 
     def test_truncate_string_unicode_characters(self) -> None:
         """Test truncation with unicode characters."""
-        text = "Música 🎵 española 🎸" * 10
+        text = "Música española con ñ y áéíóú " * 10
         result = truncate_string(text, 30)
         assert len(result) == 30
         assert result.endswith("...")
@@ -106,3 +106,10 @@ class TestTruncateString:
         result = truncate_string(text, 3)
         assert result == "..."
         assert len(result) == 3
+
+    def test_truncate_string_max_length_below_three(self) -> None:
+        """Test edge cases where max_length is smaller than ellipsis."""
+        assert truncate_string("Hello", 2) == "He"
+        assert truncate_string("Hello", 1) == "H"
+        assert truncate_string("Hello", 0) == ""
+        assert truncate_string("Hello", -5) == ""

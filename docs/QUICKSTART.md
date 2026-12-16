@@ -1,25 +1,25 @@
-# Quick Start Guide
+# Guía rápida
 
-Guía rápida para poner en marcha el bot de música de Discord en 5 minutos.
+Cómo arrancar el bot de música de Discord en unos minutos.
 
-## Requisitos Previos
+## Requisitos previos
 
-1. **Python 3.11+** instalado
-2. **FFmpeg** instalado y en el PATH
-3. **Token de Discord Bot**
+1. Python 3.11 o superior
+2. FFmpeg instalado y en el PATH
+3. Un token de bot de Discord
 
-## Paso 1: Verificar FFmpeg
+## Paso 1: verificar FFmpeg
 
 ```bash
 ffmpeg -version
 ```
 
 Si no está instalado:
-- **Windows**: Descarga desde [ffmpeg.org](https://ffmpeg.org/download.html) y añade al PATH
-- **Linux**: `sudo apt install ffmpeg`
-- **macOS**: `brew install ffmpeg`
+- Windows: descárgalo desde [ffmpeg.org](https://ffmpeg.org/download.html) y añade `bin` al PATH.
+- Linux: `sudo apt install ffmpeg`
+- macOS: `brew install ffmpeg`
 
-## Paso 2: Instalar Dependencias
+## Paso 2: instalar dependencias
 
 ```bash
 # Instalar uv (si no lo tienes)
@@ -29,74 +29,60 @@ pip install uv
 uv sync
 ```
 
-## Paso 3: Configurar Token
+## Paso 3: configurar el token
 
-1. Edita el archivo `.env` (ya existe en el proyecto)
-2. Añade tu token de Discord:
+Edita `.env` (o créalo desde `.env.example`) y añade tu token de Discord:
 
 ```env
 DISCORD_TOKEN=tu_token_aqui
 ```
 
-### ¿No tienes un token?
+### Cómo conseguir un token
 
-1. Ve a https://discord.com/developers/applications
-2. Crea una nueva aplicación
-3. Ve a "Bot" → "Add Bot"
-4. Copia el token
-5. **Importante**: Activa estos intents en la sección Bot:
-   - ✅ MESSAGE CONTENT INTENT
-   - ✅ PRESENCE INTENT
-   - ✅ SERVER MEMBERS INTENT
+1. Abre https://discord.com/developers/applications y crea una aplicación.
+2. Ve a la pestaña "Bot", pulsa "Add Bot" y copia el token.
+3. Activa estos intents en la sección Bot:
+   - MESSAGE CONTENT INTENT
+   - PRESENCE INTENT
+   - SERVER MEMBERS INTENT
 
-## Paso 4: Invitar el Bot
+## Paso 4: invitar al bot
 
-1. En el Developer Portal, ve a OAuth2 → URL Generator
-2. Selecciona scopes:
-   - ✅ `bot`
-   - ✅ `applications.commands`
-3. Selecciona permisos:
-   - ✅ Read Messages/View Channels
-   - ✅ Send Messages
-   - ✅ Embed Links
-   - ✅ Connect
-   - ✅ Speak
-4. Copia la URL generada y ábrela en tu navegador
-5. Selecciona tu servidor y autoriza
+1. En el Developer Portal, entra en OAuth2 > URL Generator.
+2. Selecciona los scopes `bot` y `applications.commands`.
+3. Marca los permisos Read Messages/View Channels, Send Messages, Embed Links, Connect y Speak.
+4. Abre la URL generada en el navegador, elige tu servidor y autoriza al bot.
 
-## Paso 5: Ejecutar el Bot
+## Paso 5: ejecutar el bot
 
 ```bash
 uv run bot
 ```
 
-O alternativamente:
+También puedes iniciarlo con:
 
 ```bash
 python -m bot.main
 ```
 
-Deberías ver:
+En consola aparecerá algo similar a:
 
 ```
 INFO - Bot conectado como TuBot#1234 (ID: ...)
 INFO - Conectado a 1 servidor(es)
 ```
 
-## Paso 6: Probar el Bot
+## Paso 6: probar el bot
 
-En Discord, en un canal de texto:
+Entra en un canal de voz y escribe en un canal de texto:
 
 ```
 !play never gonna give you up
 ```
 
-El bot debería:
-1. Unirse a tu canal de voz
-2. Buscar la canción en YouTube
-3. Empezar a reproducirla
+El bot se unirá a tu canal de voz, buscará el video en YouTube y empezará la reproducción.
 
-## Comandos Básicos
+## Comandos básicos
 
 ```bash
 !play <canción>    # Reproducir una canción
@@ -108,39 +94,20 @@ El bot debería:
 !help              # Ver todos los comandos
 ```
 
-## Solución Rápida de Problemas
+## Problemas frecuentes
 
 ### "DISCORD_TOKEN not found"
-- Verifica que el archivo `.env` existe
-- Verifica que el token está correctamente copiado (sin espacios)
+Comprueba que existe `.env` y que el token no tiene espacios extra.
 
 ### "Invalid Discord token"
-- Regenera el token en el Developer Portal
-- Asegúrate de copiar el token completo
+Regenera el token en el Developer Portal y vuelve a copiarlo completo.
 
 ### No se reproduce audio
-- Verifica FFmpeg: `ffmpeg -version`
-- Asegúrate de que FFmpeg está en el PATH
-- Reinicia el bot
+Verifica que `ffmpeg -version` responde en el PATH y reinicia el bot.
 
 ### El bot no responde
-- Verifica que MESSAGE CONTENT INTENT está activado
-- Verifica que el bot tiene permisos en el canal
-- Revisa los logs en `bot.log`
+Revisa que MESSAGE CONTENT INTENT esté activado, que el bot tenga permisos en el canal y consulta `bot.log`.
 
-## Siguiente Paso
+## Más información
 
-Lee el [README.md](README.md) completo para más información sobre:
-- Estructura del proyecto
-- Desarrollo
-- Características avanzadas
-- Contribuir
-
-## Ayuda
-
-Si tienes problemas:
-1. Revisa `bot.log` para ver errores detallados
-2. Verifica que todos los requisitos están instalados
-3. Abre un issue en GitHub con los logs
-
-¡Disfruta de tu bot de música! 🎵
+Consulta [README.md](../README.md) para ver la lista completa de comandos, la estructura del código y las instrucciones de desarrollo. Si algo falla, revisa `bot.log` o abre un issue en GitHub con el registro del error.
