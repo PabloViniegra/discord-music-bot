@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": {
+      "value": "germanywestcentral"
+    },
+    "resourceGroupName": {
+      "value": "rg-discord-music-bot-prod-fc6c"
+    },
+    "logAnalyticsWorkspaceName": {
+      "value": "log-discord-music-bot-prod-fc6c"
+    },
+    "containerAppEnvName": {
+      "value": "cae-discord-music-bot-prod-fc6c"
+    },
+    "containerAppName": {
+      "value": "ca-discord-music-bot-prod-fc6c"
+    },
+    "environmentName": {
+      "value": "discord-music-bot-prod-fc6c"
+    },
+    "sessionId": {
+      "value": "fc6c729f-462e-40d9-ac47-5715a0adebec"
+    },
+    "deployedBy": {
+      "value": "Pablo Viniegra Picazo"
+    },
+    "createdAt": {
+      "value": "2026-12-16T23:55:00Z"
+    }
+  }
+}

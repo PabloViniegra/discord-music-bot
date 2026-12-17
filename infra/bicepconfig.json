@@ -1,0 +1,21 @@
+{
+  "formatting": {
+    "newlineKind": "LF",
+    "indentKind": "Space",
+    "indentSize": 2,
+    "insertFinalNewline": true
+  },
+  "analyzers": {
+    "core": {
+      "enabled": true,
+      "rules": {
+        "no-unused-params": {
+          "level": "warning"
+        },
+        "no-unused-vars": {
+          "level": "warning"
+        }
+      }
+    }
+  }
+}

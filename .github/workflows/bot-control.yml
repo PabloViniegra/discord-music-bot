@@ -1,0 +1,56 @@
+name: Bot Control (Start / Stop)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Acción a ejecutar en el bot de Discord"
+        required: true
+        default: "start"
+        type: choice
+        options:
+          - start
+          - stop
+  schedule:
+    # Auto-stop every night at 04:00 UTC (05:00/06:00 Spain) to stay within the $0 Free Grant
+    - cron: "0 4 * * *"
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AZURE_RESOURCE_GROUP: rg-discord-music-bot-prod-fc6c
+  AZURE_CONTAINER_APP: ca-discord-music-bot-prod-fc6c
+
+jobs:
+  control:
+    name: Scale Discord Bot
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log in to Azure via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Determine target replica count
+        id: target
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.action }}" = "stop" ]; then
+            echo "replicas=0" >> "$GITHUB_OUTPUT"
+            echo "label=STOPPED (0 replicas — $0/hr)" >> "$GITHUB_OUTPUT"
+          else
+            echo "replicas=1" >> "$GITHUB_OUTPUT"
+            echo "label=RUNNING (1 replica)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Scale Container App
+        run: |
+          az containerapp update \
+            --name "${AZURE_CONTAINER_APP}" \
+            --resource-group "${AZURE_RESOURCE_GROUP}" \
+            --min-replicas "${{ steps.target.outputs.replicas }}" \
+            --max-replicas 1
+          echo "Bot status: ${{ steps.target.outputs.label }}"
