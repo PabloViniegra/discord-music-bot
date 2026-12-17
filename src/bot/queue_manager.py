@@ -22,6 +22,7 @@ class Song:
         uploader: str,
         requester: str,
         http_headers: dict[str, str] | None = None,
+        extracted_at: float | None = None,
     ) -> None:
         """Initialize a song.
 
@@ -34,6 +35,7 @@ class Song:
             uploader: Channel/uploader name
             requester: Discord username who requested the song
             http_headers: HTTP headers for streaming (optional)
+            extracted_at: Monotonic timestamp when audio_url was extracted (optional)
         """
         self.title = title
         self.url = url
@@ -43,6 +45,7 @@ class Song:
         self.uploader = uploader
         self.requester = requester
         self.http_headers = http_headers or {}
+        self.extracted_at = extracted_at
 
     def __repr__(self) -> str:
         """String representation of the song."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import discord
 from discord.errors import ConnectionClosed
@@ -21,6 +22,10 @@ from bot.youtube_client import (
 )
 
 logger = logging.getLogger("discord_bot.music")
+
+# Reuse a stream URL extracted by !play when it is newer than this threshold
+# instead of running yt-dlp a second time immediately on an empty queue.
+FRESH_STREAM_MAX_AGE_SECONDS = 300.0
 
 
 class MusicCog(commands.Cog):
@@ -368,21 +373,32 @@ class MusicCog(commands.Cog):
             Volume transformer source or None when source cannot be created
         """
         try:
-            fresh_stream = await self.youtube_client.get_fresh_stream_url(song.url)
-
             stream_url = ""
             http_headers: dict[str, str] = {}
 
-            if fresh_stream and fresh_stream.get("audio_url"):
-                stream_url = str(fresh_stream["audio_url"])
-                headers = fresh_stream.get("http_headers", {})
-                if isinstance(headers, dict):
-                    http_headers = {str(k): str(v) for k, v in headers.items()}
-                logger.info("Using fresh stream URL from yt-dlp")
-            elif song.audio_url:
+            is_recently_extracted = (
+                bool(song.audio_url)
+                and song.extracted_at is not None
+                and (time.monotonic() - song.extracted_at)
+                < FRESH_STREAM_MAX_AGE_SECONDS
+            )
+
+            if is_recently_extracted:
                 stream_url = song.audio_url
                 http_headers = song.http_headers
-                logger.warning("Fresh stream URL unavailable, using cached URL")
+                logger.info("Using recently extracted stream URL without re-fetching")
+            else:
+                fresh_stream = await self.youtube_client.get_fresh_stream_url(song.url)
+                if fresh_stream and fresh_stream.get("audio_url"):
+                    stream_url = str(fresh_stream["audio_url"])
+                    headers = fresh_stream.get("http_headers", {})
+                    if isinstance(headers, dict):
+                        http_headers = {str(k): str(v) for k, v in headers.items()}
+                    logger.info("Using fresh stream URL from yt-dlp")
+                elif song.audio_url:
+                    stream_url = song.audio_url
+                    http_headers = song.http_headers
+                    logger.warning("Fresh stream URL unavailable, using cached URL")
 
             if not stream_url:
                 logger.error("No stream URL available for song: %s", song.title)
@@ -474,6 +490,7 @@ class MusicCog(commands.Cog):
                 uploader=video_info["uploader"],
                 requester=str(ctx.author),
                 http_headers=video_info.get("http_headers"),
+                extracted_at=time.monotonic(),
             )
 
             # Add to queue

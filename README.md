@@ -91,7 +91,7 @@ make run
 
 ### Ejecutar el bot en Azure (bajo demanda, $0/mes)
 
-El proyecto se despliega en **Azure Container Apps** (región `germanywestcentral`, plan Consumption) usando **GitHub Actions** y **GitHub Container Registry (`ghcr.io`)**, con coste **$0/mes** siempre que se mantenga por debajo del *Free Grant* mensual (~200 horas/mes de uso activo).
+El proyecto se despliega en **Azure Container Apps** (región `germanywestcentral`, plan Consumption, `0.5 vCPU` / `1 GiB`) usando **GitHub Actions** y **GitHub Container Registry (`ghcr.io`)**, con coste **$0/mes** siempre que se mantenga por debajo del *Free Grant* mensual (~100 horas/mes de uso activo).
 
 #### 1. Encender y apagar el bot
 1. Abre tu repositorio en GitHub (web o app móvil) y ve a la pestaña **Actions**.

@@ -355,10 +355,12 @@ class YouTubeClient:
         """
         data = await self._extract(query)
         stream = self._pick_stream(data)
+        webpage_url = str(data.get("webpage_url", ""))
+        await self._wait_until_available(stream, webpage_url)
 
         video_info = {
             "title": data.get("title", "Unknown"),
-            "url": data.get("webpage_url", ""),
+            "url": webpage_url,
             "audio_url": stream.url,
             "duration": data.get("duration", 0),
             "thumbnail": data.get("thumbnail", ""),
