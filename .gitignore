@@ -81,3 +81,6 @@ libopus-0.x64.dll
 skills-lock.json
 opencode.jsonc
 AGENTS.md
+.mcp.json
+config.toml
+.copilot-azure/
