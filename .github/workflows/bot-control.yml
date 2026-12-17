@@ -38,12 +38,14 @@ jobs:
       - name: Start or stop Container App
         run: |
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.action }}" = "stop" ]; then
-            az containerapp stop \
+            az resource invoke-action --action stop \
+              --resource-type Microsoft.App/containerApps \
               --name "${AZURE_CONTAINER_APP}" \
               --resource-group "${AZURE_RESOURCE_GROUP}"
             echo "Bot status: STOPPED ($0/hr)"
           else
-            az containerapp start \
+            az resource invoke-action --action start \
+              --resource-type Microsoft.App/containerApps \
               --name "${AZURE_CONTAINER_APP}" \
               --resource-group "${AZURE_RESOURCE_GROUP}"
             az containerapp update \
