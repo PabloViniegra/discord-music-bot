@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install Deno JS runtime required by yt-dlp for YouTube EJS extraction
 COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
-# Run as a non-root user with write access to /app (for bot.log)
+# Run as a non-root user with write access to /app
 RUN groupadd -r app && useradd -r -g app -d /app app
 
 WORKDIR /app
@@ -39,7 +39,8 @@ RUN chown app:app /app
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    LOG_FILE=""
 
 USER app
 

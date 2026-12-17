@@ -150,6 +150,35 @@ class TestMain:
         assert exc_info.value.code == 1
         mock_setup_logging.assert_called_once()
 
+    @pytest.mark.parametrize(
+        ("env", "expected"),
+        [
+            ({}, "bot.log"),
+            ({"LOG_FILE": ""}, None),
+            ({"LOG_FILE": "custom.log"}, "custom.log"),
+        ],
+    )
+    @patch("bot.main.load_dotenv")
+    @patch("bot.main.setup_logging")
+    def test_main_log_file_from_env(
+        self,
+        mock_setup_logging: MagicMock,
+        mock_load_dotenv: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        env: dict[str, str],
+        expected: str | None,
+    ) -> None:
+        """LOG_FILE selects the log file and an empty value disables it."""
+        monkeypatch.delenv("DISCORD_TOKEN", raising=False)
+        monkeypatch.delenv("LOG_FILE", raising=False)
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+
+        with pytest.raises(SystemExit):
+            main()
+
+        mock_setup_logging.assert_called_once_with(expected)
+
     @patch("bot.main.load_opus")
     @patch("bot.main.create_bot")
     @patch("bot.main.load_dotenv")

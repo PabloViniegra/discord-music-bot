@@ -33,7 +33,7 @@ param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-hellowo
 @description('Minimum number of replicas (0 = stopped / $0 cost, 1 = running).')
 @minValue(0)
 @maxValue(1)
-param minReplicas int = 1
+param minReplicas int = 0
 
 @description('Maximum number of replicas (Discord bots must run a single instance).')
 @minValue(1)

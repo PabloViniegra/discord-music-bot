@@ -6,10 +6,12 @@ for extracting video information from YouTube.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import os
 import shlex
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -291,6 +293,34 @@ class TestYouTubeClient:
 
             # Verify yt-dlp was called with correct parameters
             mock_extract.assert_called_once_with(query, download=False)
+
+    @pytest.mark.asyncio
+    async def test_concurrent_extractions_do_not_overlap(
+        self, youtube_client: YouTubeClient, sample_ydl_data: dict[str, Any]
+    ) -> None:
+        """The shared YoutubeDL instance is never used by two threads at once."""
+        active = 0
+        max_active = 0
+        guard = threading.Lock()
+
+        def slow_extract(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.05)
+            with guard:
+                active -= 1
+            return sample_ydl_data
+
+        with patch.object(
+            youtube_client._ydl, "extract_info", side_effect=slow_extract
+        ):
+            await asyncio.gather(
+                *(youtube_client.extract_info(f"query {i}") for i in range(3))
+            )
+
+        assert max_active == 1
 
     @pytest.mark.asyncio
     async def test_extract_info_uses_selected_format_headers(

@@ -191,6 +191,8 @@ class YouTubeClient:
             params["cookiefile"] = cookiefile
             logger.info("YouTube cookies enabled for yt-dlp authentication")
         self._ydl = yt_dlp.YoutubeDL(params)  # type: ignore[arg-type]
+        # YoutubeDL is not thread-safe; extractions share it from executor threads
+        self._extract_lock = asyncio.Lock()
 
     def _select_audio_format(self, data: dict[str, Any]) -> dict[str, Any] | None:
         """Select a stable direct audio format from yt-dlp formats.
@@ -286,7 +288,8 @@ class YouTubeClient:
         loop = asyncio.get_running_loop()
         extract = functools.partial(self._ydl.extract_info, query, download=False)
         try:
-            data = await loop.run_in_executor(None, extract)
+            async with self._extract_lock:
+                data = await loop.run_in_executor(None, extract)
         except DownloadError as e:
             cause = e.exc_info[1] if e.exc_info else None
             if isinstance(cause, UnsupportedError):

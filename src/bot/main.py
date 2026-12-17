@@ -304,8 +304,8 @@ async def load_extensions(bot: commands.Bot) -> None:
 
 def main() -> None:
     """Main function to run the bot."""
-    # Setup logging first
-    setup_logging()
+    # Setup logging first; an empty LOG_FILE disables the file handler
+    setup_logging(os.getenv("LOG_FILE", "bot.log") or None)
 
     # Load Opus library for voice support
     load_opus()

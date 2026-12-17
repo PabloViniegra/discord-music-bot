@@ -16,6 +16,10 @@ resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09
       name: 'PerGB2018'
     }
     retentionInDays: 30
+    // Daily ingestion cap (GB) so runaway logs cannot drain the subscription credit
+    workspaceCapping: {
+      dailyQuotaGb: json('0.1')
+    }
     features: {
       enableLogAccessUsingOnlyResourcePermissions: true
     }
