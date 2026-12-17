@@ -37,20 +37,29 @@ jobs:
 
       - name: Start or stop Container App
         run: |
+          app=(--name "${AZURE_CONTAINER_APP}" --resource-group "${AZURE_RESOURCE_GROUP}")
+          invoke() {
+            az resource invoke-action --action "$1" --resource-type Microsoft.App/containerApps "${app[@]}"
+          }
+          status=$(az containerapp show "${app[@]}" --query properties.runningStatus -o tsv)
+          replicas=$(az containerapp replica list "${app[@]}" --query "length(@)" -o tsv)
+          echo "Current status: ${status}, replicas: ${replicas}"
+
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.action }}" = "stop" ]; then
-            az resource invoke-action --action stop \
-              --resource-type Microsoft.App/containerApps \
-              --name "${AZURE_CONTAINER_APP}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}"
+            if [ "${status}" != "Stopped" ] || [ "${replicas}" -gt 0 ]; then
+              # A deploy while stopped leaves a live replica, and Azure rejects
+              # stop on a "Stopped" app (400 InvalidRequest), so cycle start first
+              if [ "${status}" = "Stopped" ]; then
+                invoke start
+              fi
+              invoke stop
+            fi
             echo "Bot status: STOPPED ($0/hr)"
           else
-            az resource invoke-action --action start \
-              --resource-type Microsoft.App/containerApps \
-              --name "${AZURE_CONTAINER_APP}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}"
-            az containerapp update \
-              --name "${AZURE_CONTAINER_APP}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}" \
+            if [ "${status}" != "Running" ]; then
+              invoke start
+            fi
+            az containerapp update "${app[@]}" \
               --min-replicas 1 \
               --max-replicas 1
             echo "Bot status: RUNNING (1 replica)"

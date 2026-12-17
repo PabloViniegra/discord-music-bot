@@ -115,7 +115,12 @@ jobs:
 
       - name: Update Azure Container App image
         run: |
-          az containerapp update \
-            --name "${AZURE_CONTAINER_APP}" \
-            --resource-group "${AZURE_RESOURCE_GROUP}" \
+          app=(--name "${AZURE_CONTAINER_APP}" --resource-group "${AZURE_RESOURCE_GROUP}")
+          status=$(az containerapp show "${app[@]}" --query properties.runningStatus -o tsv)
+          az containerapp update "${app[@]}" \
             --image "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+          # Updating a stopped app spins up a replica that a plain stop cannot reach
+          if [ "${status}" = "Stopped" ]; then
+            az resource invoke-action --action start --resource-type Microsoft.App/containerApps "${app[@]}"
+            az resource invoke-action --action stop --resource-type Microsoft.App/containerApps "${app[@]}"
+          fi
