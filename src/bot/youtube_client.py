@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import functools
 import logging
+import os
 import shlex
+import tempfile
 import time
 from typing import Any, NamedTuple, cast
 
@@ -139,12 +143,53 @@ def get_ffmpeg_options_with_headers(
     }
 
 
+def _resolve_cookiefile() -> str | None:
+    """Resolve an optional yt-dlp cookiefile path from environment variables.
+
+    Supports ``YOUTUBE_COOKIES_FILE`` (path on disk) or ``YOUTUBE_COOKIES``
+    (base64-encoded or raw Netscape ``cookies.txt`` content, written to a
+    private ``0600`` temp file).
+
+    Returns:
+        Path to a Netscape cookies file, or None when no cookies are configured
+    """
+    cookies_file = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
+    if cookies_file:
+        return cookies_file
+
+    raw_env = os.getenv("YOUTUBE_COOKIES", "")
+    if not raw_env.strip():
+        return None
+
+    stripped = raw_env.strip()
+    if "\n" in raw_env or stripped.startswith(("# Netscape", "# HTTP Cookie")):
+        content = raw_env
+    else:
+        try:
+            content = base64.b64decode(stripped, validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            logger.warning(
+                "YOUTUBE_COOKIES is not valid base64 or Netscape cookie text; ignoring"
+            )
+            return None
+
+    fd, path = tempfile.mkstemp(prefix="yt_cookies_", suffix=".txt")
+    os.chmod(path, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(content)
+    return path
+
+
 class YouTubeClient:
     """Client for interacting with YouTube via yt-dlp."""
 
     def __init__(self) -> None:
         """Initialize the YouTube client."""
-        params = {**YDL_OPTIONS, "logger": YtDlpLogger()}
+        params: dict[str, Any] = {**YDL_OPTIONS, "logger": YtDlpLogger()}
+        cookiefile = _resolve_cookiefile()
+        if cookiefile:
+            params["cookiefile"] = cookiefile
+            logger.info("YouTube cookies enabled for yt-dlp authentication")
         self._ydl = yt_dlp.YoutubeDL(params)  # type: ignore[arg-type]
 
     def _select_audio_format(self, data: dict[str, Any]) -> dict[str, Any] | None:

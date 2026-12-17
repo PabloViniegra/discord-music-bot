@@ -6,9 +6,12 @@ for extracting video information from YouTube.
 
 from __future__ import annotations
 
+import base64
 import logging
+import os
 import shlex
 import time
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -25,6 +28,7 @@ from bot.youtube_client import (
     YouTubeClient,
     YouTubeError,
     YtDlpLogger,
+    _resolve_cookiefile,
     get_ffmpeg_options_with_headers,
 )
 
@@ -567,3 +571,73 @@ class TestYtDlpLogger:
         YtDlpLogger().error("ERROR: [youtube] abc: Video unavailable")
 
         assert self.levels(caplog) == [logging.ERROR]
+
+
+class TestYouTubeCookies:
+    """Tests for optional YouTube cookiefile resolution."""
+
+    def test_no_env_vars_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """No cookiefile is configured when cookie env vars are absent."""
+        monkeypatch.delenv("YOUTUBE_COOKIES_FILE", raising=False)
+        monkeypatch.delenv("YOUTUBE_COOKIES", raising=False)
+
+        assert _resolve_cookiefile() is None
+        client = YouTubeClient()
+        assert "cookiefile" not in client._ydl.params
+
+    def test_cookies_file_env_var_takes_precedence(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """YOUTUBE_COOKIES_FILE is passed directly to yt-dlp."""
+        cookie_path = tmp_path / "cookies.txt"
+        cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+        monkeypatch.setenv("YOUTUBE_COOKIES_FILE", str(cookie_path))
+        monkeypatch.setenv("YOUTUBE_COOKIES", "ignored")
+
+        client = YouTubeClient()
+        assert client._ydl.params["cookiefile"] == str(cookie_path)
+
+    def test_base64_cookies_env_var_written_to_private_temp_file(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Base64-encoded YOUTUBE_COOKIES is decoded to a 0600 temp file."""
+        raw = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n"
+        encoded = base64.b64encode(raw.encode("utf-8")).decode("ascii")
+        monkeypatch.delenv("YOUTUBE_COOKIES_FILE", raising=False)
+        monkeypatch.setenv("YOUTUBE_COOKIES", encoded)
+
+        path_str = _resolve_cookiefile()
+        assert path_str is not None
+        path = Path(path_str)
+        try:
+            assert path.read_text(encoding="utf-8") == raw
+            assert (os.stat(path).st_mode & 0o777) == 0o600
+        finally:
+            path.unlink(missing_ok=True)
+
+    def test_raw_netscape_cookies_env_var_supported(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Raw Netscape cookie text in YOUTUBE_COOKIES is written verbatim."""
+        raw = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\txyz\n"
+        monkeypatch.delenv("YOUTUBE_COOKIES_FILE", raising=False)
+        monkeypatch.setenv("YOUTUBE_COOKIES", raw)
+
+        path_str = _resolve_cookiefile()
+        assert path_str is not None
+        path = Path(path_str)
+        try:
+            assert path.read_text(encoding="utf-8") == raw
+        finally:
+            path.unlink(missing_ok=True)
+
+    def test_invalid_base64_cookies_logs_warning_and_returns_none(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Malformed YOUTUBE_COOKIES logs a warning without crashing startup."""
+        monkeypatch.delenv("YOUTUBE_COOKIES_FILE", raising=False)
+        monkeypatch.setenv("YOUTUBE_COOKIES", "!!!not-valid-base64!!!")
+        caplog.set_level(logging.WARNING, logger=YOUTUBE_LOGGER)
+
+        assert _resolve_cookiefile() is None
+        assert any("YOUTUBE_COOKIES" in r.message for r in caplog.records)

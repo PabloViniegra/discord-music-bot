@@ -34,9 +34,14 @@ param ghcrToken string = ''
 @description('Discord bot authentication token.')
 param discordToken string = ''
 
+@secure()
+@description('Optional base64-encoded Netscape cookies.txt for YouTube authentication.')
+param youtubeCookies string = ''
+
 var isPlaceholder = containerImage == 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
 var useGhcrAuth = !isPlaceholder && !empty(ghcrUsername) && !empty(ghcrToken)
 var hasDiscordToken = !empty(discordToken)
+var hasYoutubeCookies = !empty(youtubeCookies)
 
 var ghcrSecrets = useGhcrAuth
   ? [
@@ -56,6 +61,15 @@ var discordSecrets = hasDiscordToken
     ]
   : []
 
+var youtubeCookieSecrets = hasYoutubeCookies
+  ? [
+      {
+        name: 'youtube-cookies'
+        value: youtubeCookies
+      }
+    ]
+  : []
+
 var registries = useGhcrAuth
   ? [
       {
@@ -66,14 +80,24 @@ var registries = useGhcrAuth
     ]
   : []
 
-var secretEnvVars = hasDiscordToken
-  ? [
-      {
-        name: 'DISCORD_TOKEN'
-        secretRef: 'discord-token'
-      }
-    ]
-  : []
+var secretEnvVars = concat(
+  hasDiscordToken
+    ? [
+        {
+          name: 'DISCORD_TOKEN'
+          secretRef: 'discord-token'
+        }
+      ]
+    : [],
+  hasYoutubeCookies
+    ? [
+        {
+          name: 'YOUTUBE_COOKIES'
+          secretRef: 'youtube-cookies'
+        }
+      ]
+    : []
+)
 
 resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: containerAppName
@@ -84,7 +108,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
     configuration: {
       activeRevisionsMode: 'Single'
       registries: registries
-      secrets: concat(ghcrSecrets, discordSecrets)
+      secrets: concat(ghcrSecrets, discordSecrets, youtubeCookieSecrets)
     }
     template: {
       containers: [

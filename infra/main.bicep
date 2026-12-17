@@ -51,6 +51,10 @@ param ghcrToken string = ''
 @description('Discord Bot Token injected as a Container App secret.')
 param discordToken string = ''
 
+@secure()
+@description('Optional base64-encoded Netscape cookies.txt for YouTube authentication on cloud IPs.')
+param youtubeCookies string = ''
+
 var commonTags = {
   'app-onboard-skill': 'true'
   'app-onboard-session-id': sessionId
@@ -101,6 +105,7 @@ module containerApp './modules/container-app.bicep' = {
     ghcrUsername: ghcrUsername
     ghcrToken: ghcrToken
     discordToken: discordToken
+    youtubeCookies: youtubeCookies
   }
 }
 
