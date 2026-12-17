@@ -35,22 +35,21 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Determine target replica count
-        id: target
+      - name: Start or stop Container App
         run: |
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.action }}" = "stop" ]; then
-            echo "replicas=0" >> "$GITHUB_OUTPUT"
-            echo "label=STOPPED (0 replicas — $0/hr)" >> "$GITHUB_OUTPUT"
+            az containerapp stop \
+              --name "${AZURE_CONTAINER_APP}" \
+              --resource-group "${AZURE_RESOURCE_GROUP}"
+            echo "Bot status: STOPPED ($0/hr)"
           else
-            echo "replicas=1" >> "$GITHUB_OUTPUT"
-            echo "label=RUNNING (1 replica)" >> "$GITHUB_OUTPUT"
+            az containerapp start \
+              --name "${AZURE_CONTAINER_APP}" \
+              --resource-group "${AZURE_RESOURCE_GROUP}"
+            az containerapp update \
+              --name "${AZURE_CONTAINER_APP}" \
+              --resource-group "${AZURE_RESOURCE_GROUP}" \
+              --min-replicas 1 \
+              --max-replicas 1
+            echo "Bot status: RUNNING (1 replica)"
           fi
-
-      - name: Scale Container App
-        run: |
-          az containerapp update \
-            --name "${AZURE_CONTAINER_APP}" \
-            --resource-group "${AZURE_RESOURCE_GROUP}" \
-            --min-replicas "${{ steps.target.outputs.replicas }}" \
-            --max-replicas 1
-          echo "Bot status: ${{ steps.target.outputs.label }}"
