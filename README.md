@@ -73,7 +73,7 @@ cp .env.example .env
 
 ## Uso
 
-### Ejecutar el bot
+### Ejecutar el bot en local
 
 ```bash
 # Usando uv
@@ -88,6 +88,31 @@ make run
 # Usando make.ps1 (Windows PowerShell)
 .\make.ps1 run
 ```
+
+### Ejecutar el bot en Azure (bajo demanda, $0/mes)
+
+El proyecto se despliega en **Azure Container Apps** (región `germanywestcentral`, plan Consumption) usando **GitHub Actions** y **GitHub Container Registry (`ghcr.io`)**, con coste **$0/mes** siempre que se mantenga por debajo del *Free Grant* mensual (~200 horas/mes de uso activo).
+
+#### 1. Encender y apagar el bot
+1. Abre tu repositorio en GitHub (web o app móvil) y ve a la pestaña **Actions**.
+2. Selecciona el workflow **Bot Control (Start / Stop)** y pulsa **Run workflow**.
+3. Elige:
+   - **`start`**: escala el bot a `1` réplica (en ~15–30 segundos aparecerá conectado en Discord).
+   - **`stop`**: escala el bot a `0` réplicas (`$0/h`).
+4. Además, el workflow incluye un apagado automático diario a las **04:00 UTC** para evitar que el bot se quede encendido por descuido.
+
+#### 2. Despliegue automático (CI/CD)
+Cada `push` a la rama `main` ejecuta `.github/workflows/ci-cd.yml`:
+1. Pasa `ruff check`, `ruff format --check`, `mypy` y `pytest`.
+2. Construye y publica la imagen Docker en `ghcr.io/pabloviniegra/discord-music-bot`.
+3. Actualiza el Container App `ca-discord-music-bot-prod-fc6c` autenticándose mediante OIDC (sin secretos permanentes de Azure).
+
+#### 3. Usar el bot en tu servidor de Discord
+1. Asegúrate de haber invitado el bot a tu servidor con **MESSAGE CONTENT INTENT** activado y permisos `View Channels`, `Send Messages`, `Embed Links`, `Connect` y `Speak` (ver [Obtener un token de Discord](#obtener-un-token-de-discord)).
+2. Enciende el bot con **Bot Control → `start`** y espera ~20 segundos hasta verlo *En línea* en Discord.
+3. **Únete primero a un canal de voz** en tu servidor.
+4. En cualquier canal de texto donde el bot tenga permisos, escribe `!play <canción o URL de YouTube>` (o `!p ...`). El bot entrará automáticamente a tu canal de voz y empezará a reproducir.
+5. Cuando termines, usa `!disconnect` (o sal del canal de voz para que se desconecte solo) y apágalo desde **Bot Control → `stop`**.
 
 ### Comandos
 
