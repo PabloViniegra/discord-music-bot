@@ -25,7 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Deno JS runtime required by yt-dlp for YouTube EJS extraction
-COPY --from=denoland/deno:bin-2.2.4 /deno /usr/local/bin/deno
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
 # Run as a non-root user with write access to /app (for bot.log)
 RUN groupadd -r app && useradd -r -g app -d /app app
