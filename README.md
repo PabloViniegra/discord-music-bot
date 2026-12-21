@@ -125,7 +125,8 @@ Cada `push` a la rama `main` ejecuta `.github/workflows/ci-cd.yml`:
 | `!stop` | - | Detiene la reproducción y limpia la cola |
 | `!queue` | `!q` | Muestra la cola actual |
 | `!nowplaying` | `!np` | Muestra la canción actual |
-| `!loop` | `!repeat` | Alterna el modo bucle para la canción actual |
+| `!repeat` | - | Añade al final de la cola la última canción que ha sonado. Si el reproductor está inactivo y la cola está vacía, la reproduce enseguida |
+| `!loop` | - | Activa o desactiva el bucle de la canción actual |
 | `!shuffle` | `!mix` | Mezcla la cola de forma aleatoria |
 | `!clear` | `!clr` | Limpia todas las canciones de la cola |
 | `!remove <pos>` | `!rm` | Elimina una canción de la cola por su posición |
@@ -133,6 +134,8 @@ Cada `push` a la rama `main` ejecuta `.github/workflows/ci-cd.yml`:
 | `!volume <0-200>` | `!vol` | Ajusta el volumen de reproducción |
 | `!disconnect` | `!dc`, `!leave` | Desconecta el bot del canal de voz |
 | `!help` | - | Muestra la ayuda de comandos |
+
+Cada servidor recuerda su última canción, incluso si se vacía la cola o el bot sale del canal. El historial se borra al reiniciar el bot.
 
 ### Ejemplos
 

@@ -64,6 +64,7 @@ class GuildQueue:
         self.guild_id = guild_id
         self._queue: deque[Song] = deque()
         self._current: Song | None = None
+        self.last_played: Song | None = None
         self._loop_mode = False
 
     def add(self, song: Song) -> None:
@@ -74,6 +75,10 @@ class GuildQueue:
         """
         self._queue.append(song)
         logger.info(f"Added song to queue (guild {self.guild_id}): {song.title}")
+
+    def mark_played(self, song: Song) -> None:
+        """Record the song after its first audio frame is read."""
+        self.last_played = song
 
     def next(self) -> Song | None:
         """Get the next song from the queue.

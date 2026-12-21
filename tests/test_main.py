@@ -86,6 +86,7 @@ class TestCreateBot:
 
         assert bot.help_command is not None
         assert isinstance(bot.help_command, commands.HelpCommand)
+        assert bot.get_command("help").help == "Muestra los comandos del bot."
 
     def test_create_bot_event_handlers_defined(self) -> None:
         """Test that bot is created without errors (event handlers are internal)."""
@@ -412,19 +413,19 @@ class TestBotEventsAndSetupHook:
             (commands.CommandNotFound(), None, False),
             (
                 commands.MissingRequiredArgument(MagicMock(name="query")),
-                "Falta el argumento requerido",
+                "Falta indicar",
                 True,
             ),
-            (commands.BadArgument("bad value"), "Argumento inválido", True),
+            (commands.BadArgument("bad value"), "Revisa lo que has escrito", True),
             (commands.CheckFailure("denied"), "No tienes permiso", False),
             (
                 commands.CommandOnCooldown(
                     commands.Cooldown(1, 5.0), 3.5, commands.BucketType.default
                 ),
-                "cooldown",
+                "Espera 3.5 segundos",
                 False,
             ),
-            (commands.CommandError("unexpected"), "error inesperado", False),
+            (commands.CommandError("unexpected"), "Algo ha fallado", False),
         ],
     )
     async def test_on_command_error_handlers(

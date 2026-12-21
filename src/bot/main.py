@@ -155,7 +155,6 @@ class MyHelp(commands.HelpCommand):
         del mapping
         embed = discord.Embed(
             title="Comandos disponibles",
-            description="Lista de comandos del bot de música",
             color=discord.Color.blue(),
         )
         for command in self.context.bot.commands:
@@ -192,7 +191,7 @@ def create_bot() -> commands.Bot:
     bot = MusicBot(
         command_prefix="!",
         intents=intents,
-        help_command=MyHelp(),
+        help_command=MyHelp(command_attrs={"help": "Muestra los comandos del bot."}),
     )
 
     @bot.event
@@ -225,12 +224,12 @@ def create_bot() -> commands.Bot:
             return
 
         if isinstance(error, commands.MissingRequiredArgument):
-            await ctx.send(f"Falta el argumento requerido: `{error.param.name}`")
+            await ctx.send(f"Falta indicar `{error.param.name}`.")
             await ctx.send_help(ctx.command)
             return
 
         if isinstance(error, commands.BadArgument):
-            await ctx.send(f"Argumento inválido: {error}")
+            await ctx.send(f"Revisa lo que has escrito. {error}")
             await ctx.send_help(ctx.command)
             return
 
@@ -240,7 +239,7 @@ def create_bot() -> commands.Bot:
 
         if isinstance(error, commands.CommandOnCooldown):
             await ctx.send(
-                f"Este comando está en cooldown. Intenta de nuevo en {error.retry_after:.1f}s."
+                f"Espera {error.retry_after:.1f} segundos antes de volver a usar el comando."
             )
             return
 
@@ -248,7 +247,7 @@ def create_bot() -> commands.Bot:
         logger.error(
             f"Unexpected error in command {ctx.command}: {error}", exc_info=error
         )
-        await ctx.send("Ocurrió un error inesperado al ejecutar el comando.")
+        await ctx.send("Algo ha fallado. Vuelve a intentarlo en un momento.")
 
     @bot.event
     async def on_voice_state_update(

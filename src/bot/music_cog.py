@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
+from copy import copy
 
 import discord
 from discord.errors import ConnectionClosed
@@ -26,6 +28,18 @@ logger = logging.getLogger("discord_bot.music")
 # Reuse a stream URL extracted by !play when it is newer than this threshold
 # instead of running yt-dlp a second time immediately on an empty queue.
 FRESH_STREAM_MAX_AGE_SECONDS = 300.0
+
+
+class _PlaybackSource(discord.PCMVolumeTransformer[discord.AudioSource]):
+    on_first_frame: Callable[[], None] | None = None
+
+    def read(self) -> bytes:
+        audio = super().read()
+        if audio and self.on_first_frame is not None:
+            on_first_frame = self.on_first_frame
+            self.on_first_frame = None
+            on_first_frame()
+        return audio
 
 
 class MusicCog(commands.Cog):
@@ -94,7 +108,7 @@ class MusicCog(commands.Cog):
         """
         vc = self._get_voice_client(ctx)
         if not vc:
-            await ctx.send(msg.get_random(msg.ERROR_BOT_NOT_IN_VOICE))
+            await ctx.send(msg.ERROR_BOT_NOT_IN_VOICE)
             return None
 
         if (
@@ -106,7 +120,7 @@ class MusicCog(commands.Cog):
             return None
 
         if vc.channel != ctx.author.voice.channel:
-            await ctx.send(msg.get_random(msg.ERROR_DIFFERENT_CHANNEL))
+            await ctx.send(msg.ERROR_DIFFERENT_CHANNEL)
             return None
 
         return vc
@@ -173,7 +187,7 @@ class MusicCog(commands.Cog):
         if ctx.voice_client:
             # Bot is already connected
             if ctx.voice_client.channel != ctx.author.voice.channel:
-                await ctx.send(msg.get_random(msg.ERROR_DIFFERENT_CHANNEL))
+                await ctx.send(msg.ERROR_DIFFERENT_CHANNEL)
                 return None
             # Type narrow to VoiceClient
             vc = ctx.voice_client
@@ -203,26 +217,26 @@ class MusicCog(commands.Cog):
                     "Voice connection rejected by Discord (code=%s, E2EE/DAVE required)",
                     e.code,
                 )
-                await ctx.send(msg.get_random(msg.ERROR_VOICE_E2EE_REQUIRED))
+                await ctx.send(msg.ERROR_VOICE_E2EE_REQUIRED)
             else:
                 logger.error(
                     "Voice websocket closed while connecting (code=%s)",
                     e.code,
                     exc_info=True,
                 )
-                await ctx.send(msg.get_random(msg.ERROR_UNEXPECTED))
+                await ctx.send(msg.ERROR_UNEXPECTED)
             return None
         except TimeoutError:
             logger.error("Timed out while connecting to voice channel")
-            await ctx.send(msg.get_random(msg.ERROR_UNEXPECTED))
+            await ctx.send(msg.ERROR_UNEXPECTED)
             return None
         except discord.ClientException as e:
             logger.error(f"Failed to connect to voice channel: {e}")
-            await ctx.send(msg.get_random(msg.ERROR_UNEXPECTED))
+            await ctx.send(msg.ERROR_UNEXPECTED)
             return None
         except Exception as e:
             logger.error(f"Unexpected error connecting to voice: {e}", exc_info=True)
-            await ctx.send(msg.get_random(msg.ERROR_UNEXPECTED))
+            await ctx.send(msg.ERROR_UNEXPECTED)
             return None
 
     def _play_next(self, ctx: commands.Context) -> None:
@@ -269,7 +283,7 @@ class MusicCog(commands.Cog):
         should_play_next = False
 
         async with lock:
-            audio_source: discord.PCMVolumeTransformer | None = None
+            audio_source: _PlaybackSource | None = None
             started = False
             generation = (
                 self._playback_generations.get(guild_id, 0)
@@ -281,7 +295,7 @@ class MusicCog(commands.Cog):
                 if not discord.opus.is_loaded():
                     logger.error("OPUS NOT LOADED - Cannot play audio")
                     await ctx.send(
-                        "Error: la librería Opus no está cargada. El bot no puede reproducir audio."
+                        "No puedo reproducir audio porque falta la biblioteca Opus."
                     )
                     return
 
@@ -295,7 +309,7 @@ class MusicCog(commands.Cog):
 
                 audio_source = await self._build_audio_source(song, guild_id)
                 if audio_source is None:
-                    await ctx.send(f"Error al crear fuente de audio para: {song.title}")
+                    await ctx.send(f"No pude preparar el audio de **{song.title}**.")
                     should_play_next = True
                 else:
                     # Re-check voice client and playback state after awaiting stream extraction
@@ -313,6 +327,15 @@ class MusicCog(commands.Cog):
                         )
                         audio_source.cleanup()
                         return
+
+                    if guild_id is not None:
+                        queue = self.queue_manager.get_queue(guild_id)
+                        loop = asyncio.get_running_loop()
+
+                        def remember_song() -> None:
+                            loop.call_soon_threadsafe(queue.mark_played, song)
+
+                        audio_source.on_first_frame = remember_song
 
                     # Play the song
                     vc.play(audio_source, after=lambda e: self._after_play(ctx, e))
@@ -351,7 +374,7 @@ class MusicCog(commands.Cog):
                 if audio_source is not None and not started:
                     audio_source.cleanup()
                 logger.error(f"Error playing song: {e}", exc_info=True)
-                await ctx.send(f"Error al reproducir: {song.title}")
+                await ctx.send(f"No pude reproducir **{song.title}**.")
                 should_play_next = True
             finally:
                 if guild_id is not None:
@@ -362,7 +385,7 @@ class MusicCog(commands.Cog):
 
     async def _build_audio_source(
         self, song: Song, guild_id: int | None
-    ) -> discord.PCMVolumeTransformer | None:
+    ) -> _PlaybackSource | None:
         """Build an FFmpeg audio source using fresh yt-dlp data.
 
         Args:
@@ -422,7 +445,7 @@ class MusicCog(commands.Cog):
             if guild_id is not None:
                 volume = self.volumes.get(guild_id, 100) / 100.0
 
-            return discord.PCMVolumeTransformer(ffmpeg_source, volume=volume)
+            return _PlaybackSource(ffmpeg_source, volume=volume)
         except Exception as e:
             logger.error(f"Failed to build audio source: {e}", exc_info=True)
             return None
@@ -474,10 +497,10 @@ class MusicCog(commands.Cog):
                 await ctx.send(msg.get_random(msg.ERROR_VIDEO_NOT_FOUND))
                 return
             except AudioUnavailableError:
-                await ctx.send(msg.get_random(msg.ERROR_AUDIO_UNAVAILABLE))
+                await ctx.send(msg.ERROR_AUDIO_UNAVAILABLE)
                 return
             except YouTubeError:
-                await ctx.send(msg.get_random(msg.ERROR_UNEXPECTED))
+                await ctx.send(msg.ERROR_UNEXPECTED)
                 return
 
             # Create song object
@@ -493,32 +516,55 @@ class MusicCog(commands.Cog):
                 extracted_at=time.monotonic(),
             )
 
-            # Add to queue
-            if not ctx.guild:
-                await ctx.send(msg.get_random(msg.ERROR_UNEXPECTED))
-                return
-            queue = self.queue_manager.get_queue(ctx.guild.id)
-            queue.add(song)
+            await self._enqueue_song(ctx, voice_client, song)
 
-            # If nothing is playing or starting, begin playback
-            if (
-                not voice_client.is_playing()
-                and not voice_client.is_paused()
-                and ctx.guild.id not in self._starting_playback
-            ):
-                self._play_next(ctx)
-            else:
-                # Send queued message
-                embed = discord.Embed(
-                    title=msg.get_random(msg.ADDED_TO_QUEUE),
-                    description=f"**[{song.title}]({song.url})**",
-                    color=discord.Color.blue(),
-                )
-                embed.add_field(name="Posición en cola", value=str(queue.size))
-                embed.add_field(name="Duración", value=format_duration(song.duration))
-                if song.thumbnail:
-                    embed.set_thumbnail(url=song.thumbnail)
-                await ctx.send(embed=embed)
+    async def _enqueue_song(
+        self, ctx: commands.Context, voice_client: discord.VoiceClient, song: Song
+    ) -> None:
+        if not ctx.guild:
+            await ctx.send(msg.ERROR_UNEXPECTED)
+            return
+
+        queue = self.queue_manager.get_queue(ctx.guild.id)
+        queue.add(song)
+
+        if (
+            not voice_client.is_playing()
+            and not voice_client.is_paused()
+            and ctx.guild.id not in self._starting_playback
+        ):
+            self._play_next(ctx)
+            return
+
+        embed = discord.Embed(
+            title=msg.get_random(msg.ADDED_TO_QUEUE),
+            description=f"**[{song.title}]({song.url})**",
+            color=discord.Color.blue(),
+        )
+        embed.add_field(name="Puesto en la cola", value=str(queue.size))
+        embed.add_field(name="Duración", value=format_duration(song.duration))
+        if song.thumbnail:
+            embed.set_thumbnail(url=song.thumbnail)
+        await ctx.send(embed=embed)
+
+    @commands.command(name="repeat")
+    async def repeat(self, ctx: commands.Context) -> None:
+        """Vuelve a poner en cola la última canción que ha sonado."""
+        if not ctx.guild:
+            return
+
+        last_played = self.queue_manager.get_queue(ctx.guild.id).last_played
+        if last_played is None:
+            await ctx.send(msg.ERROR_NO_LAST_PLAYED)
+            return
+
+        voice_client = await self._ensure_voice(ctx)
+        if voice_client is None:
+            return
+
+        song = copy(last_played)
+        song.requester = str(ctx.author)
+        await self._enqueue_song(ctx, voice_client, song)
 
     @commands.command(name="pause")
     async def pause(self, ctx: commands.Context) -> None:
@@ -528,7 +574,7 @@ class MusicCog(commands.Cog):
             return
 
         if vc.is_paused():
-            await ctx.send(msg.get_random(msg.ERROR_ALREADY_PAUSED))
+            await ctx.send(msg.ERROR_ALREADY_PAUSED)
             return
 
         if not vc.is_playing():
@@ -548,7 +594,7 @@ class MusicCog(commands.Cog):
             return
 
         if not vc.is_paused():
-            await ctx.send(msg.get_random(msg.ERROR_NOT_PAUSED))
+            await ctx.send(msg.ERROR_NOT_PAUSED)
             return
 
         vc.resume()
@@ -683,9 +729,9 @@ class MusicCog(commands.Cog):
         await ctx.send(msg.get_random(msg.DISCONNECTED))
         logger.info(f"Disconnected from voice in guild {ctx.guild.id}")
 
-    @commands.command(name="loop", aliases=["repeat"])
+    @commands.command(name="loop")
     async def loop(self, ctx: commands.Context) -> None:
-        """Alterna el modo de bucle para la canción actual."""
+        """Activa o desactiva el bucle de la canción actual."""
         if not ctx.guild:
             return
 
@@ -696,13 +742,13 @@ class MusicCog(commands.Cog):
         loop_enabled = queue.toggle_loop()
 
         if loop_enabled:
-            await ctx.send(msg.get_random(msg.LOOP_ENABLED))
+            await ctx.send(msg.LOOP_ENABLED)
         else:
-            await ctx.send(msg.get_random(msg.LOOP_DISABLED))
+            await ctx.send(msg.LOOP_DISABLED)
 
     @commands.command(name="shuffle", aliases=["mix"])
     async def shuffle(self, ctx: commands.Context) -> None:
-        """Mezcla la cola de forma aleatoria."""
+        """Cambia al azar el orden de las canciones en espera."""
         if not ctx.guild:
             return
 
@@ -712,7 +758,7 @@ class MusicCog(commands.Cog):
         queue = self.queue_manager.get_queue(ctx.guild.id)
 
         if queue.is_empty:
-            await ctx.send(msg.get_random(msg.ERROR_QUEUE_EMPTY))
+            await ctx.send(msg.ERROR_QUEUE_EMPTY)
             return
 
         queue.shuffle()
@@ -721,7 +767,7 @@ class MusicCog(commands.Cog):
 
     @commands.command(name="clear", aliases=["clr"])
     async def clear(self, ctx: commands.Context) -> None:
-        """Limpia todas las canciones de la cola."""
+        """Vacía la cola de canciones en espera."""
         if not ctx.guild:
             return
 
@@ -731,20 +777,18 @@ class MusicCog(commands.Cog):
         queue = self.queue_manager.get_queue(ctx.guild.id)
 
         if queue.is_empty:
-            await ctx.send(msg.get_random(msg.ERROR_QUEUE_EMPTY))
+            await ctx.send(msg.ERROR_QUEUE_EMPTY)
             return
 
         queue_size = queue.size
         queue.clear()
 
-        await ctx.send(
-            f"{msg.get_random(msg.QUEUE_CLEARED)} ({queue_size} canciones eliminadas)"
-        )
+        await ctx.send(f"{msg.QUEUE_CLEARED} ({queue_size} canciones eliminadas)")
         logger.info(f"Queue cleared in guild {ctx.guild.id}")
 
     @commands.command(name="remove", aliases=["rm"])
     async def remove(self, ctx: commands.Context, index: int) -> None:
-        """Remueve una canción de la cola por su posición."""
+        """Quita de la cola la canción que ocupa esa posición."""
         if not ctx.guild:
             return
 
@@ -754,19 +798,17 @@ class MusicCog(commands.Cog):
         queue = self.queue_manager.get_queue(ctx.guild.id)
 
         if queue.is_empty:
-            await ctx.send(msg.get_random(msg.ERROR_QUEUE_EMPTY))
+            await ctx.send(msg.ERROR_QUEUE_EMPTY)
             return
 
         # Convert to 0-based index
         removed_song = queue.remove(index - 1)
 
         if removed_song:
-            await ctx.send(
-                f"{msg.get_random(msg.SONG_REMOVED)} **{removed_song.title}**"
-            )
+            await ctx.send(f"{msg.SONG_REMOVED} **{removed_song.title}**")
             logger.info(f"Removed song at index {index} in guild {ctx.guild.id}")
         else:
-            await ctx.send(msg.get_random(msg.ERROR_INVALID_INDEX))
+            await ctx.send(msg.ERROR_INVALID_INDEX)
 
     @commands.command(name="speed", aliases=["tempo"])
     async def speed(self, ctx: commands.Context, speed_value: float) -> None:
@@ -779,7 +821,7 @@ class MusicCog(commands.Cog):
 
         # Validate speed range
         if not 0.25 <= speed_value <= 2.0:
-            await ctx.send(msg.get_random(msg.ERROR_INVALID_SPEED))
+            await ctx.send(msg.ERROR_INVALID_SPEED)
             return
 
         # Store speed for this guild
@@ -793,13 +835,9 @@ class MusicCog(commands.Cog):
         if voice and current_song and (voice.is_playing() or voice.is_paused()):
             self._pending_speed_restarts[ctx.guild.id] = current_song
             voice.stop()
-            await ctx.send(
-                msg.format_message(msg.get_random(msg.SPEED_CHANGED), speed=speed_value)
-            )
+            await ctx.send(msg.format_message(msg.SPEED_CHANGED, speed=speed_value))
         else:
-            await ctx.send(
-                f"Velocidad configurada a {speed_value}x para las próximas canciones."
-            )
+            await ctx.send(f"Las próximas canciones sonarán a {speed_value}x.")
 
         logger.info(f"Playback speed set to {speed_value}x in guild {ctx.guild.id}")
 
@@ -814,7 +852,7 @@ class MusicCog(commands.Cog):
 
         # Validate volume range
         if not 0 <= volume_value <= 200:
-            await ctx.send(msg.get_random(msg.ERROR_INVALID_VOLUME))
+            await ctx.send(msg.ERROR_INVALID_VOLUME)
             return
 
         # Store volume for this guild
@@ -825,9 +863,7 @@ class MusicCog(commands.Cog):
         if vc and isinstance(vc.source, discord.PCMVolumeTransformer):
             vc.source.volume = volume_value / 100.0
 
-        await ctx.send(
-            msg.format_message(msg.get_random(msg.VOLUME_CHANGED), volume=volume_value)
-        )
+        await ctx.send(msg.format_message(msg.VOLUME_CHANGED, volume=volume_value))
         logger.info(f"Volume set to {volume_value}% in guild {ctx.guild.id}")
 
 
