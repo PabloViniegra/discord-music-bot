@@ -5,50 +5,47 @@ from __future__ import annotations
 import random
 
 # Success messages
-CONNECTED_VOICE = [
-    "Ya estoy en el canal, ¿qué ponemos?",
-    "Ya estoy en el canal de voz.",
-]
+CONNECTED_VOICE = ["Ya estoy por aquí shavalezz, ¿qué ponemos?"]
 
 NOW_PLAYING = [
     "Ahora suena",
-    "Reproduciendo",
+    "Aquí va pucho inuchil",
 ]
 
 PAUSED = [
     "Música en pausa.",
-    "Pausado.",
+    "Pausado gilipollas.",
 ]
 
 RESUMED = [
     "Seguimos donde lo dejamos.",
-    "La música vuelve a sonar.",
+    "¿Por dónde íbamos? Ah sí, seguimos.",
 ]
 
 SKIPPED = [
     "Pasamos a la siguiente.",
-    "He saltado la canción.",
+    "Siguiente, vaya puta mugre.",
 ]
 
 STOPPED = [
-    "He parado la música y vaciado la cola.",
+    "Paro que tengo que mear.",
     "Paramos aquí. La cola está vacía.",
 ]
 
 QUEUE_EMPTY = [
-    "La cola está vacía.",
+    "La cola está vacía, como el cerebro de Marina Yers.",
     "No hay canciones en espera.",
     "La cola está vacía. Añade una canción con `!play`.",
-    "No queda nada en la cola.",
+    "No queda nada en la cola pintamonas.",
 ]
 
 ADDED_TO_QUEUE = [
-    "Añadida a la cola",
+    "Añadida a la cola shavalezz.",
     "En la lista de espera",
 ]
 
 DISCONNECTED = [
-    "Ya he salido del canal de voz.",
+    "Deportado del canal de voz. Hasta luego.",
     "Me salgo del canal. ¡Hasta luego!",
 ]
 

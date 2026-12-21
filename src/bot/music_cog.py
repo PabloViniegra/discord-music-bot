@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
 from copy import copy
 
 import discord
@@ -13,6 +12,7 @@ from discord.errors import ConnectionClosed
 from discord.ext import commands
 
 from bot import messages as msg
+from bot.audio_source import PlaybackSource, create_audio_source, resolve_stream
 from bot.queue_manager import QueueManager, Song
 from bot.utils import format_duration, truncate_string
 from bot.youtube_client import (
@@ -20,26 +20,9 @@ from bot.youtube_client import (
     SongNotFoundError,
     YouTubeClient,
     YouTubeError,
-    get_ffmpeg_options_with_headers,
 )
 
 logger = logging.getLogger("discord_bot.music")
-
-# Reuse a stream URL extracted by !play when it is newer than this threshold
-# instead of running yt-dlp a second time immediately on an empty queue.
-FRESH_STREAM_MAX_AGE_SECONDS = 300.0
-
-
-class _PlaybackSource(discord.PCMVolumeTransformer[discord.AudioSource]):
-    on_first_frame: Callable[[], None] | None = None
-
-    def read(self) -> bytes:
-        audio = super().read()
-        if audio and self.on_first_frame is not None:
-            on_first_frame = self.on_first_frame
-            self.on_first_frame = None
-            on_first_frame()
-        return audio
 
 
 class MusicCog(commands.Cog):
@@ -137,37 +120,6 @@ class MusicCog(commands.Cog):
         if not self._get_voice_client(ctx):
             return True
         return (await self._validate_voice_control(ctx)) is not None
-
-    def _build_atempo_filter(self, speed: float) -> str:
-        """Build a safe FFmpeg atempo filter chain for requested speed.
-
-        FFmpeg's `atempo` accepts values in range [0.5, 2.0], so speeds outside
-        that range must be chained (e.g. 0.25 -> atempo=0.5,atempo=0.5).
-
-        Args:
-            speed: Playback speed multiplier
-
-        Returns:
-            atempo filter expression
-        """
-        if speed <= 0:
-            return "atempo=1.0"
-
-        factors: list[float] = []
-        remaining = speed
-
-        while remaining < 0.5:
-            factors.append(0.5)
-            remaining *= 2.0
-
-        while remaining > 2.0:
-            factors.append(2.0)
-            remaining /= 2.0
-
-        factors.append(remaining)
-        return ",".join(
-            f"atempo={factor:.3f}".rstrip("0").rstrip(".") for factor in factors
-        )
 
     async def _ensure_voice(self, ctx: commands.Context) -> discord.VoiceClient | None:
         """Ensure bot is connected to a voice channel.
@@ -283,7 +235,7 @@ class MusicCog(commands.Cog):
         should_play_next = False
 
         async with lock:
-            audio_source: _PlaybackSource | None = None
+            audio_source: PlaybackSource | None = None
             started = False
             generation = (
                 self._playback_generations.get(guild_id, 0)
@@ -385,67 +337,20 @@ class MusicCog(commands.Cog):
 
     async def _build_audio_source(
         self, song: Song, guild_id: int | None
-    ) -> _PlaybackSource | None:
-        """Build an FFmpeg audio source using fresh yt-dlp data.
-
-        Args:
-            song: Song to play
-            guild_id: Guild ID for volume preferences
-
-        Returns:
-            Volume transformer source or None when source cannot be created
-        """
+    ) -> PlaybackSource | None:
+        """Resolve the stream and apply the current guild settings."""
         try:
-            stream_url = ""
-            http_headers: dict[str, str] = {}
-
-            is_recently_extracted = (
-                bool(song.audio_url)
-                and song.extracted_at is not None
-                and (time.monotonic() - song.extracted_at)
-                < FRESH_STREAM_MAX_AGE_SECONDS
+            stream = await resolve_stream(
+                song, self.youtube_client.get_fresh_stream_url
             )
-
-            if is_recently_extracted:
-                stream_url = song.audio_url
-                http_headers = song.http_headers
-                logger.info("Using recently extracted stream URL without re-fetching")
-            else:
-                fresh_stream = await self.youtube_client.get_fresh_stream_url(song.url)
-                if fresh_stream and fresh_stream.get("audio_url"):
-                    stream_url = str(fresh_stream["audio_url"])
-                    headers = fresh_stream.get("http_headers", {})
-                    if isinstance(headers, dict):
-                        http_headers = {str(k): str(v) for k, v in headers.items()}
-                    logger.info("Using fresh stream URL from yt-dlp")
-                elif song.audio_url:
-                    stream_url = song.audio_url
-                    http_headers = song.http_headers
-                    logger.warning("Fresh stream URL unavailable, using cached URL")
-
-            if not stream_url:
-                logger.error("No stream URL available for song: %s", song.title)
+            if stream is None:
                 return None
 
-            ffmpeg_options = get_ffmpeg_options_with_headers(http_headers)
-            if guild_id is not None:
-                speed = self.playback_speeds.get(guild_id, 1.0)
-                if speed != 1.0:
-                    atempo_filter = self._build_atempo_filter(speed)
-                    ffmpeg_options["options"] = (
-                        f"{ffmpeg_options['options']} -filter:a {atempo_filter}"
-                    )
-            ffmpeg_source = discord.FFmpegPCMAudio(
-                stream_url,
-                before_options=ffmpeg_options["before_options"],
-                options=ffmpeg_options["options"],
+            speed = (
+                self.playback_speeds.get(guild_id, 1.0) if guild_id is not None else 1.0
             )
-
-            volume = 1.0
-            if guild_id is not None:
-                volume = self.volumes.get(guild_id, 100) / 100.0
-
-            return _PlaybackSource(ffmpeg_source, volume=volume)
+            volume = self.volumes.get(guild_id, 100) if guild_id is not None else 100
+            return create_audio_source(*stream, speed=speed, volume=volume / 100.0)
         except Exception as e:
             logger.error(f"Failed to build audio source: {e}", exc_info=True)
             return None

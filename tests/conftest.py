@@ -13,6 +13,8 @@ import discord
 import pytest
 from discord.ext import commands
 
+from bot.queue_manager import Song
+
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_logging() -> None:
@@ -196,3 +198,21 @@ def sample_ydl_search_data(sample_ydl_data: dict[str, Any]) -> dict[str, Any]:
         "entries": [sample_ydl_data],
         "_type": "playlist",
     }
+
+
+@pytest.fixture
+def sample_song() -> Song:
+    """Create a sample song for testing.
+
+    Returns:
+        Sample song instance
+    """
+    return Song(
+        title="Test Song",
+        url="https://youtube.com/watch?v=test",
+        audio_url="https://example.com/audio.m4a",
+        duration=180,
+        thumbnail="https://example.com/thumb.jpg",
+        uploader="Test Channel",
+        requester="TestUser#1234",
+    )

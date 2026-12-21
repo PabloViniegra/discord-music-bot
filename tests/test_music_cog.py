@@ -114,24 +114,6 @@ def sample_video_info() -> dict:
 
 
 @pytest.fixture
-def sample_song() -> Song:
-    """Create a sample song for testing.
-
-    Returns:
-        Sample song instance
-    """
-    return Song(
-        title="Test Song",
-        url="https://youtube.com/watch?v=test",
-        audio_url="https://example.com/audio.m4a",
-        duration=180,
-        thumbnail="https://example.com/thumb.jpg",
-        uploader="Test Channel",
-        requester="TestUser#1234",
-    )
-
-
-@pytest.fixture
 def music_cog(mock_bot: MagicMock) -> MusicCog:
     """Create a MusicCog instance for testing.
 
@@ -755,7 +737,7 @@ class TestRepeatCommand:
         with (
             patch("bot.music_cog.discord.opus.is_loaded", return_value=True),
             patch(
-                "bot.music_cog.discord.FFmpegPCMAudio",
+                "bot.audio_source.discord.FFmpegPCMAudio",
                 side_effect=lambda *args, **kwargs: discord.PCMAudio(BytesIO(frame)),
             ),
         ):
@@ -796,7 +778,7 @@ class TestRepeatCommand:
         with (
             patch("bot.music_cog.discord.opus.is_loaded", return_value=True),
             patch(
-                "bot.music_cog.discord.FFmpegPCMAudio",
+                "bot.audio_source.discord.FFmpegPCMAudio",
                 return_value=discord.PCMAudio(BytesIO()),
             ),
         ):
@@ -1257,170 +1239,6 @@ class TestAfterPlayMethod:
             assert mock_ctx.guild.id not in music_cog._pending_speed_restarts
 
 
-class TestBuildAudioSource:
-    """Tests for _build_audio_source helper."""
-
-    @pytest.mark.asyncio
-    async def test_build_audio_source_uses_fresh_stream_url(
-        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
-    ) -> None:
-        """Use fresh yt-dlp URL and headers when available."""
-        music_cog.volumes[mock_ctx.guild.id] = 80
-        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(
-            return_value={
-                "audio_url": "https://fresh.example/audio",
-                "http_headers": {"User-Agent": "TestAgent"},
-            }
-        )
-
-        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
-            ffmpeg_source = MagicMock(spec=discord.AudioSource)
-            ffmpeg_source.is_opus.return_value = False
-            mock_ffmpeg.return_value = ffmpeg_source
-
-            source = await music_cog._build_audio_source(sample_song, mock_ctx.guild.id)
-
-            assert source is not None
-            assert isinstance(source, discord.PCMVolumeTransformer)
-            assert source.volume == 0.8
-
-            called_url = mock_ffmpeg.call_args.args[0]
-            called_options = mock_ffmpeg.call_args.kwargs
-            assert called_url == "https://fresh.example/audio"
-            assert "before_options" in called_options
-            assert "options" in called_options
-            assert "User-Agent: TestAgent" in called_options["before_options"]
-
-    @pytest.mark.asyncio
-    async def test_build_audio_source_reuses_recently_extracted_url(
-        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
-    ) -> None:
-        """Skip redundant yt-dlp refresh when the song URL was just extracted."""
-        import time
-
-        sample_song.extracted_at = time.monotonic()
-        sample_song.http_headers = {"User-Agent": "FreshAgent"}
-        music_cog.youtube_client.get_fresh_stream_url = AsyncMock()
-
-        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
-            ffmpeg_source = MagicMock(spec=discord.AudioSource)
-            ffmpeg_source.is_opus.return_value = False
-            mock_ffmpeg.return_value = ffmpeg_source
-
-            source = await music_cog._build_audio_source(sample_song, mock_ctx.guild.id)
-
-            assert source is not None
-            music_cog.youtube_client.get_fresh_stream_url.assert_not_awaited()
-            assert mock_ffmpeg.call_args.args[0] == sample_song.audio_url
-            assert (
-                "User-Agent: FreshAgent"
-                in mock_ffmpeg.call_args.kwargs["before_options"]
-            )
-
-    @pytest.mark.asyncio
-    async def test_build_audio_source_refreshes_stale_extracted_url(
-        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
-    ) -> None:
-        """Refresh via yt-dlp when extracted_at is older than the freshness threshold."""
-        import time
-
-        sample_song.extracted_at = time.monotonic() - 600.0
-        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(
-            return_value={
-                "audio_url": "https://refreshed.example/audio",
-                "http_headers": {},
-            }
-        )
-
-        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
-            ffmpeg_source = MagicMock(spec=discord.AudioSource)
-            ffmpeg_source.is_opus.return_value = False
-            mock_ffmpeg.return_value = ffmpeg_source
-
-            source = await music_cog._build_audio_source(sample_song, mock_ctx.guild.id)
-
-            assert source is not None
-            music_cog.youtube_client.get_fresh_stream_url.assert_awaited_once_with(
-                sample_song.url
-            )
-            assert mock_ffmpeg.call_args.args[0] == "https://refreshed.example/audio"
-
-    @pytest.mark.asyncio
-    async def test_build_audio_source_applies_speed_filter(
-        self, music_cog: MusicCog, mock_ctx: MagicMock, sample_song: Song
-    ) -> None:
-        """Apply atempo filter when guild speed is not default."""
-        music_cog.playback_speeds[mock_ctx.guild.id] = 1.5
-        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(
-            return_value={
-                "audio_url": "https://fresh.example/audio",
-                "http_headers": {},
-            }
-        )
-
-        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
-            ffmpeg_source = MagicMock(spec=discord.AudioSource)
-            ffmpeg_source.is_opus.return_value = False
-            mock_ffmpeg.return_value = ffmpeg_source
-
-            source = await music_cog._build_audio_source(sample_song, mock_ctx.guild.id)
-
-            assert source is not None
-            called_options = mock_ffmpeg.call_args.kwargs
-            assert "-filter:a atempo=1.5" in called_options["options"]
-
-
-class TestPlaybackSpeedFilters:
-    """Tests for FFmpeg speed filter generation."""
-
-    def test_build_atempo_filter_normal_speed(self, music_cog: MusicCog) -> None:
-        """Normal speed should generate identity atempo."""
-        assert music_cog._build_atempo_filter(1.0) == "atempo=1"
-
-    def test_build_atempo_filter_fast_speed(self, music_cog: MusicCog) -> None:
-        """Speed > 2.0 should be split into valid atempo chain."""
-        assert music_cog._build_atempo_filter(2.0) == "atempo=2"
-
-    def test_build_atempo_filter_slow_speed(self, music_cog: MusicCog) -> None:
-        """Speed < 0.5 should be split into valid atempo chain."""
-        assert music_cog._build_atempo_filter(0.25) == "atempo=0.5,atempo=0.5"
-
-    @pytest.mark.asyncio
-    async def test_build_audio_source_falls_back_to_cached_url(
-        self, music_cog: MusicCog, sample_song: Song
-    ) -> None:
-        """Fallback to song cached URL when fresh lookup fails."""
-        sample_song.audio_url = "https://cached.example/audio"
-        sample_song.http_headers = {"Referer": "https://youtube.com/"}
-
-        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(return_value=None)
-
-        with patch("bot.music_cog.discord.FFmpegPCMAudio") as mock_ffmpeg:
-            ffmpeg_source = MagicMock(spec=discord.AudioSource)
-            ffmpeg_source.is_opus.return_value = False
-            mock_ffmpeg.return_value = ffmpeg_source
-
-            source = await music_cog._build_audio_source(sample_song, None)
-
-            assert source is not None
-            called_url = mock_ffmpeg.call_args.args[0]
-            called_options = mock_ffmpeg.call_args.kwargs
-            assert called_url == "https://cached.example/audio"
-            assert "Referer: https://youtube.com/" in called_options["before_options"]
-
-    @pytest.mark.asyncio
-    async def test_build_audio_source_returns_none_without_urls(
-        self, music_cog: MusicCog, sample_song: Song
-    ) -> None:
-        """Return None when neither fresh nor cached URL exists."""
-        sample_song.audio_url = ""
-        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(return_value=None)
-
-        source = await music_cog._build_audio_source(sample_song, None)
-
-        assert source is None
-
-
 class TestPlaySongAsync:
     """Tests for _play_song_async playback flow."""
 
@@ -1486,13 +1304,21 @@ class TestPlaySongAsync:
         mock_ctx.voice_client = mock_voice_client
         music_cog.playback_speeds[mock_ctx.guild.id] = 1.5
         music_cog.volumes[mock_ctx.guild.id] = 80
-        fake_source = MagicMock(spec=discord.PCMVolumeTransformer)
-        music_cog._build_audio_source = AsyncMock(return_value=fake_source)
+        music_cog.youtube_client.get_fresh_stream_url = AsyncMock(return_value=None)
 
-        with patch("bot.music_cog.discord.opus.is_loaded", return_value=True):
+        with (
+            patch("bot.music_cog.discord.opus.is_loaded", return_value=True),
+            patch(
+                "bot.audio_source.discord.FFmpegPCMAudio",
+                return_value=discord.PCMAudio(BytesIO()),
+            ) as ffmpeg,
+        ):
             await music_cog._play_song_async(mock_ctx, sample_song)
 
         mock_voice_client.play.assert_called_once()
+        source = mock_voice_client.play.call_args.args[0]
+        assert source.volume == 0.8
+        assert "-filter:a atempo=1.5" in ffmpeg.call_args.kwargs["options"]
         mock_ctx.send.assert_awaited_once()
         embed = mock_ctx.send.call_args.kwargs["embed"]
         field_names = [f.name for f in embed.fields]
