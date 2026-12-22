@@ -80,6 +80,13 @@ class TestCreateBot:
         assert bot.intents.message_content is True
         assert bot.intents.voice_states is True
 
+    def test_create_bot_never_pings(self) -> None:
+        """Song titles such as @everyone must not notify anyone."""
+        bot = create_bot()
+
+        assert bot.allowed_mentions is not None
+        assert bot.allowed_mentions.to_dict() == {"parse": []}
+
     def test_create_bot_has_help_command(self) -> None:
         """Test that bot has help command configured."""
         bot = create_bot()

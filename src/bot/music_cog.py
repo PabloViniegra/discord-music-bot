@@ -236,7 +236,6 @@ class MusicCog(commands.Cog):
 
         async with lock:
             audio_source: PlaybackSource | None = None
-            started = False
             generation = (
                 self._playback_generations.get(guild_id, 0)
                 if guild_id is not None
@@ -290,40 +289,22 @@ class MusicCog(commands.Cog):
                         audio_source.on_first_frame = remember_song
 
                     # Play the song
-                    vc.play(audio_source, after=lambda e: self._after_play(ctx, e))
-                    started = True
+                    source = audio_source
+                    vc.play(
+                        source,
+                        after=lambda e: self._after_play(
+                            ctx, e, had_audio=source.on_first_frame is None
+                        ),
+                    )
 
                     logger.info(f"Started playback: {song.title}")
                     logger.info(f"Voice client is playing: {vc.is_playing()}")
                     logger.info(f"Voice client is paused: {vc.is_paused()}")
 
-                    # Send now playing message
-                    embed = discord.Embed(
-                        title=msg.get_random(msg.NOW_PLAYING),
-                        description=f"**[{song.title}]({song.url})**",
-                        color=discord.Color.green(),
-                    )
-                    embed.add_field(
-                        name="Duración", value=format_duration(song.duration)
-                    )
-                    embed.add_field(name="Solicitado por", value=song.requester)
-
-                    # Add speed/volume info if non-default
-                    if guild_id is not None:
-                        speed = self.playback_speeds.get(guild_id, 1.0)
-                        volume = self.volumes.get(guild_id, 100)
-                        if speed != 1.0:
-                            embed.add_field(name="Velocidad", value=f"{speed}x")
-                        if volume != 100:
-                            embed.add_field(name="Volumen", value=f"{volume}%")
-
-                    if song.thumbnail:
-                        embed.set_thumbnail(url=song.thumbnail)
-
-                    await ctx.send(embed=embed)
+                    await self._announce_now_playing(ctx, song, guild_id)
 
             except Exception as e:
-                if audio_source is not None and not started:
+                if audio_source is not None:
                     audio_source.cleanup()
                 logger.error(f"Error playing song: {e}", exc_info=True)
                 await ctx.send(f"No pude reproducir **{song.title}**.")
@@ -333,7 +314,50 @@ class MusicCog(commands.Cog):
                     self._starting_playback.discard(guild_id)
 
         if should_play_next:
+            if guild_id is not None:
+                queue = self.queue_manager.get_queue(guild_id)
+                if queue.current is song:
+                    # Loop mode would retry the failed song forever
+                    queue.drop_current()
             self._play_next(ctx)
+
+    async def _announce_now_playing(
+        self, ctx: commands.Context, song: Song, guild_id: int | None
+    ) -> None:
+        """Send the now playing message.
+
+        The song is already playing, so a failure here is only logged: it must
+        not advance the queue.
+
+        Args:
+            ctx: Command context
+            song: Song that has started
+            guild_id: Discord guild ID, if any
+        """
+        try:
+            embed = discord.Embed(
+                title=msg.get_random(msg.NOW_PLAYING),
+                description=f"**[{song.title}]({song.url})**",
+                color=discord.Color.green(),
+            )
+            embed.add_field(name="Duración", value=format_duration(song.duration))
+            embed.add_field(name="Solicitado por", value=song.requester)
+
+            # Add speed/volume info if non-default
+            if guild_id is not None:
+                speed = self.playback_speeds.get(guild_id, 1.0)
+                volume = self.volumes.get(guild_id, 100)
+                if speed != 1.0:
+                    embed.add_field(name="Velocidad", value=f"{speed}x")
+                if volume != 100:
+                    embed.add_field(name="Volumen", value=f"{volume}%")
+
+            if song.thumbnail:
+                embed.set_thumbnail(url=song.thumbnail)
+
+            await ctx.send(embed=embed)
+        except Exception as e:
+            logger.error(f"Failed to announce {song.title}: {e}", exc_info=True)
 
     async def _build_audio_source(
         self, song: Song, guild_id: int | None
@@ -355,12 +379,19 @@ class MusicCog(commands.Cog):
             logger.error(f"Failed to build audio source: {e}", exc_info=True)
             return None
 
-    def _after_play(self, ctx: commands.Context, error: Exception | None) -> None:
+    def _after_play(
+        self,
+        ctx: commands.Context,
+        error: Exception | None,
+        *,
+        had_audio: bool = True,
+    ) -> None:
         """Callback after a song finishes playing.
 
         Args:
             ctx: Command context
             error: Error if playback failed
+            had_audio: False if the song ended before producing any audio
         """
         if error:
             logger.error(f"Playback error in after callback: {error}", exc_info=True)
@@ -382,10 +413,15 @@ class MusicCog(commands.Cog):
                 )
                 return
 
+            if not had_audio:
+                # Loop mode would restart a dead stream forever
+                self.queue_manager.get_queue(ctx.guild.id).drop_current()
+
         # Play next song
         self._play_next(ctx)
 
     @commands.command(name="play", aliases=["p"])
+    @commands.cooldown(3, 10.0, commands.BucketType.user)
     async def play(self, ctx: commands.Context, *, query: str) -> None:
         """Reproduce una canción desde YouTube."""
         # Ensure bot is in voice channel
@@ -431,6 +467,9 @@ class MusicCog(commands.Cog):
             return
 
         queue = self.queue_manager.get_queue(ctx.guild.id)
+        if queue.is_full:
+            await ctx.send(msg.ERROR_QUEUE_FULL)
+            return
         queue.add(song)
 
         if (
@@ -520,6 +559,8 @@ class MusicCog(commands.Cog):
 
         if ctx.guild:
             self._pending_speed_restarts.pop(ctx.guild.id, None)
+            # Loop mode would play the skipped song again
+            self.queue_manager.get_queue(ctx.guild.id).drop_current()
 
         vc.stop()
         await ctx.send(msg.get_random(msg.SKIPPED))
@@ -686,7 +727,7 @@ class MusicCog(commands.Cog):
             return
 
         queue_size = queue.size
-        queue.clear()
+        queue.clear_upcoming()
 
         await ctx.send(f"{msg.QUEUE_CLEARED} ({queue_size} canciones eliminadas)")
         logger.info(f"Queue cleared in guild {ctx.guild.id}")

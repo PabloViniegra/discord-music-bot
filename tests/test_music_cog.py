@@ -12,8 +12,9 @@ from discord.errors import ConnectionClosed
 from discord.ext import commands
 
 from bot import messages as msg
+from bot.audio_source import PlaybackSource
 from bot.music_cog import MusicCog
-from bot.queue_manager import Song
+from bot.queue_manager import MAX_QUEUE_SIZE, Song
 from bot.youtube_client import AudioUnavailableError, SongNotFoundError, YouTubeError
 
 
@@ -1556,3 +1557,162 @@ class TestVoiceControlAndEdgeCases:
 
         mock_bot.add_cog.assert_awaited_once()
         assert isinstance(mock_bot.add_cog.call_args.args[0], MusicCog)
+
+
+def make_song(title: str) -> Song:
+    """Build a song with a recognizable title.
+
+    Args:
+        title: Song title
+
+    Returns:
+        Song instance
+    """
+    return Song(
+        title=title,
+        url=f"https://youtube.com/watch?v={title}",
+        audio_url="https://example.com/audio.m4a",
+        duration=180,
+        thumbnail="",
+        uploader="Uploader",
+        requester="Requester",
+    )
+
+
+class TestQueueProgression:
+    """The queue advances correctly around skips, failures and loop mode."""
+
+    @pytest.fixture
+    def playing_ctx(self, mock_ctx: MagicMock, mock_voice_client: MagicMock):
+        """Context whose voice client starts playing when play() is called."""
+        mock_ctx.voice_client = mock_voice_client
+        mock_voice_client.play.side_effect = lambda *_args, **_kwargs: setattr(
+            mock_voice_client.is_playing, "return_value", True
+        )
+        with patch("bot.music_cog.discord.opus.is_loaded", return_value=True):
+            yield mock_ctx
+
+    @pytest.mark.asyncio
+    async def test_skip_advances_in_loop_mode(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """Skipping leaves the looped song and loops the next one."""
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        queue.add(make_song("A"))
+        queue.add(make_song("B"))
+        queue.next()
+        queue.toggle_loop()
+        playing_ctx.voice_client.is_playing.return_value = True
+
+        await music_cog.skip.callback(music_cog, playing_ctx)
+
+        assert queue.next().title == "B"
+        assert queue.next().title == "B"
+
+    @pytest.mark.asyncio
+    async def test_skip_cancels_pending_speed_restart(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """A skipped song is not restarted by an earlier speed change."""
+        guild_id = playing_ctx.guild.id
+        music_cog._pending_speed_restarts[guild_id] = make_song("A")
+        playing_ctx.voice_client.is_playing.return_value = True
+
+        await music_cog.skip.callback(music_cog, playing_ctx)
+
+        assert guild_id not in music_cog._pending_speed_restarts
+
+    @pytest.mark.asyncio
+    async def test_clear_keeps_current_song(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """!clear empties the waiting songs but not the one playing."""
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        queue.add(make_song("A"))
+        queue.add(make_song("B"))
+        current = queue.next()
+
+        await music_cog.clear.callback(music_cog, playing_ctx)
+
+        assert queue.is_empty is True
+        assert queue.current is current
+
+    @pytest.mark.asyncio
+    async def test_failed_source_is_not_retried_in_loop_mode(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """A looped song whose audio cannot be prepared is reported once."""
+        music_cog.bot.loop = asyncio.get_running_loop()
+        music_cog._build_audio_source = AsyncMock(return_value=None)
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        queue.add(make_song("A"))
+        queue.toggle_loop()
+
+        music_cog._play_next(playing_ctx)
+        await asyncio.sleep(0.05)
+
+        assert queue.current is None
+        playing_ctx.send.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("audio", "expected"), [(b"", None), (b"\0" * 3840, "A")])
+    async def test_loop_only_repeats_songs_that_produced_audio(
+        self,
+        music_cog: MusicCog,
+        playing_ctx: MagicMock,
+        audio: bytes,
+        expected: str | None,
+    ) -> None:
+        """A stream that ends without a single frame is not looped."""
+        source = PlaybackSource(discord.PCMAudio(BytesIO(audio)))
+        music_cog._build_audio_source = AsyncMock(return_value=source)
+        music_cog._play_next = MagicMock()
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        queue.add(make_song("A"))
+        queue.toggle_loop()
+        song = queue.next()
+        await music_cog._play_song_async(playing_ctx, song)
+
+        source.read()
+        playing_ctx.voice_client.play.call_args.kwargs["after"](None)
+
+        upcoming = queue.next()
+        assert (upcoming.title if upcoming else None) == expected
+
+    @pytest.mark.asyncio
+    async def test_announcement_failure_does_not_lose_next_song(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """Playback and queue survive a rejected now playing message."""
+        source = PlaybackSource(discord.PCMAudio(BytesIO()))
+        source.cleanup = MagicMock()
+        music_cog._build_audio_source = AsyncMock(return_value=source)
+        playing_ctx.send.side_effect = discord.Forbidden(
+            MagicMock(status=403, reason="Forbidden"), "Missing Permissions"
+        )
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        queue.add(make_song("A"))
+        queue.add(make_song("B"))
+        song = queue.next()
+
+        await music_cog._play_song_async(playing_ctx, song)
+
+        assert queue.current is song
+        assert queue.size == 1
+        source.cleanup.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_full_queue_rejects_new_songs(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """No song is added once the queue holds MAX_QUEUE_SIZE."""
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        for _ in range(MAX_QUEUE_SIZE):
+            queue.add(make_song("A"))
+
+        await music_cog._enqueue_song(
+            playing_ctx, playing_ctx.voice_client, make_song("B")
+        )
+
+        assert queue.size == MAX_QUEUE_SIZE
+        playing_ctx.send.assert_awaited_once_with(msg.ERROR_QUEUE_FULL)

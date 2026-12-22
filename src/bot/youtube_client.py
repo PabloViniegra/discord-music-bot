@@ -14,7 +14,7 @@ import time
 from typing import Any, NamedTuple, cast
 
 import yt_dlp
-from yt_dlp.utils import DownloadError, UnsupportedError
+from yt_dlp.utils import DownloadError
 
 logger = logging.getLogger("discord_bot.youtube")
 
@@ -29,8 +29,10 @@ MAX_STREAM_WAIT_SECONDS = 30.0
 YDL_OPTIONS: dict[str, Any] = {
     "format": AUDIO_FORMATS,
     "noplaylist": True,
+    "playlist_items": "1",  # A playlist URL would otherwise extract every video
+    # Without the generic extractor, users cannot make the bot fetch arbitrary URLs
+    "allowed_extractors": ["youtube.*"],
     "quiet": True,
-    "default_search": "ytsearch",
     "extract_flat": False,
     "source_address": "0.0.0.0",  # Bind to IPv4 to avoid IPv6 issues
     "color": "never",  # No ANSI colour codes in logs or exception messages
@@ -286,13 +288,14 @@ class YouTubeClient:
             YouTubeError: On any other unexpected failure
         """
         loop = asyncio.get_running_loop()
-        extract = functools.partial(self._ydl.extract_info, query, download=False)
+        is_url = query.lower().startswith(("http://", "https://"))
+        target = query if is_url else f"ytsearch1:{query}"
+        extract = functools.partial(self._ydl.extract_info, target, download=False)
         try:
             async with self._extract_lock:
                 data = await loop.run_in_executor(None, extract)
         except DownloadError as e:
-            cause = e.exc_info[1] if e.exc_info else None
-            if isinstance(cause, UnsupportedError):
+            if "No suitable extractor" in str(e):
                 logger.warning("Unsupported URL in query %r", query)
                 raise SongNotFoundError(f"Unsupported URL: {query}") from e
             # YtDlpLogger.error has already logged yt-dlp's reason

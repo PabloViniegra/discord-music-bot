@@ -191,6 +191,8 @@ def create_bot() -> commands.Bot:
     bot = MusicBot(
         command_prefix="!",
         intents=intents,
+        # Song titles are untrusted text and must never ping anyone
+        allowed_mentions=discord.AllowedMentions.none(),
         help_command=MyHelp(command_attrs={"help": "Muestra los comandos del bot."}),
     )
 

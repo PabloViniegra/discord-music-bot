@@ -18,7 +18,8 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from yt_dlp.utils import DownloadError, UnsupportedError
+from yt_dlp.extractor.common import InfoExtractor
+from yt_dlp.utils import DownloadError
 
 from bot.youtube_client import (
     AUDIO_FORMATS,
@@ -266,18 +267,67 @@ class TestYouTubeClient:
     async def test_extract_info_unsupported_url(
         self, youtube_client: YouTubeClient
     ) -> None:
-        """An URL yt-dlp does not support is reported as not found."""
-        cause = UnsupportedError("https://example.com/page")
-        error = DownloadError(
-            "ERROR: Unsupported URL: https://example.com/page",
-            (UnsupportedError, cause, None),
-        )
-
+        """A URL outside YouTube is rejected without any network request."""
         with (
-            patch.object(youtube_client._ydl, "extract_info", side_effect=error),
+            patch.object(youtube_client._ydl, "urlopen") as urlopen,
             pytest.raises(SongNotFoundError),
         ):
-            await youtube_client.extract_info("https://example.com/page")
+            await youtube_client.extract_info("http://127.0.0.1:8080/internal.webm")
+
+        urlopen.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "query", ["ytsearch50:lofi", "scsearch:lofi", "localhost:8080/a", "//host/a"]
+    )
+    async def test_extract_info_treats_non_urls_as_search_text(
+        self,
+        youtube_client: YouTubeClient,
+        sample_ydl_data: dict[str, Any],
+        query: str,
+    ) -> None:
+        """yt-dlp prefixes and scheme-less URLs cannot select an extractor."""
+        with patch.object(
+            youtube_client._ydl, "extract_info", return_value=sample_ydl_data
+        ) as mock_extract:
+            await youtube_client.extract_info(query)
+
+        mock_extract.assert_called_once_with(f"ytsearch1:{query}", download=False)
+
+    @pytest.mark.asyncio
+    async def test_extract_info_playlist_extracts_only_first_video(
+        self, youtube_client: YouTubeClient
+    ) -> None:
+        """A playlist URL does not extract the videos that will not be played."""
+        extracted: list[str] = []
+
+        class FakeVideoIE(InfoExtractor):
+            _VALID_URL = r"https://fake\.test/video/(?P<id>\d+)"
+
+            def _real_extract(self, url: str) -> dict[str, Any]:
+                extracted.append(url)
+                return {
+                    "id": self._match_id(url),
+                    "title": url,
+                    "formats": [make_audio_format()],
+                }
+
+        class FakePlaylistIE(InfoExtractor):
+            _VALID_URL = r"https://fake\.test/playlist"
+
+            def _real_extract(self, url: str) -> dict[str, Any]:
+                return self.playlist_result(
+                    [self.url_result(f"https://fake.test/video/{i}") for i in range(5)],
+                    "playlist",
+                )
+
+        youtube_client._ydl.add_info_extractor(FakeVideoIE())
+        youtube_client._ydl.add_info_extractor(FakePlaylistIE())
+
+        result = await youtube_client.extract_info("https://fake.test/playlist")
+
+        assert result["title"] == "https://fake.test/video/0"
+        assert extracted == ["https://fake.test/video/0"]
 
     @pytest.mark.asyncio
     async def test_extract_info_calls_ydl_correctly(
@@ -292,7 +342,7 @@ class TestYouTubeClient:
             await youtube_client.extract_info(query)
 
             # Verify yt-dlp was called with correct parameters
-            mock_extract.assert_called_once_with(query, download=False)
+            mock_extract.assert_called_once_with(f"ytsearch1:{query}", download=False)
 
     @pytest.mark.asyncio
     async def test_concurrent_extractions_do_not_overlap(
@@ -353,7 +403,8 @@ class TestYouTubeClient:
         assert YDL_OPTIONS["format"] == AUDIO_FORMATS
         assert YDL_OPTIONS["noplaylist"] is True
         assert YDL_OPTIONS["quiet"] is True
-        assert YDL_OPTIONS["default_search"] == "ytsearch"
+        assert YDL_OPTIONS["playlist_items"] == "1"
+        assert YDL_OPTIONS["allowed_extractors"] == ["youtube.*"]
         assert YDL_OPTIONS["extract_flat"] is False
         assert YDL_OPTIONS["color"] == "never"
         # yt-dlp picks the player clients: forcing one broke playback before

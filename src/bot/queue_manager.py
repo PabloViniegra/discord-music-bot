@@ -8,6 +8,8 @@ from collections import deque
 
 logger = logging.getLogger("discord_bot.queue")
 
+MAX_QUEUE_SIZE = 100
+
 
 class Song:
     """Represents a song in the queue."""
@@ -127,6 +129,24 @@ class GuildQueue:
             Number of songs
         """
         return len(self._queue)
+
+    @property
+    def is_full(self) -> bool:
+        """Check if the queue has reached MAX_QUEUE_SIZE.
+
+        Returns:
+            True if no more songs can be added
+        """
+        return len(self._queue) >= MAX_QUEUE_SIZE
+
+    def drop_current(self) -> None:
+        """Forget the current song so that next() advances even in loop mode."""
+        self._current = None
+
+    def clear_upcoming(self) -> None:
+        """Clear the waiting songs and keep the current one."""
+        self._queue.clear()
+        logger.info(f"Cleared upcoming songs (guild {self.guild_id})")
 
     def clear(self) -> None:
         """Clear the queue and current song."""

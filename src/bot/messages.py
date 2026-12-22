@@ -96,6 +96,8 @@ ERROR_AUDIO_UNAVAILABLE = (
 
 ERROR_QUEUE_EMPTY = "No hay canciones en la cola. Puedes añadir una con `!play`."
 
+ERROR_QUEUE_FULL = "La cola está llena. Espera a que termine alguna canción."
+
 ERROR_INVALID_INDEX = (
     "No hay ninguna canción en esa posición. Consulta la lista con `!queue`."
 )

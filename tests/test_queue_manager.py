@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from bot.queue_manager import GuildQueue, QueueManager, Song
+from bot.queue_manager import MAX_QUEUE_SIZE, GuildQueue, QueueManager, Song
 
 
 class TestSong:
@@ -103,6 +103,30 @@ class TestGuildQueue:
         assert guild_queue.is_empty is True
         assert guild_queue.size == 0
         assert guild_queue.current is None
+
+    def test_clear_upcoming_keeps_current_song(
+        self, guild_queue: GuildQueue, sample_song: Song
+    ) -> None:
+        """Clearing the waiting songs does not forget the one playing."""
+        guild_queue.add(sample_song)
+        guild_queue.next()
+        guild_queue.add(sample_song)
+
+        guild_queue.clear_upcoming()
+
+        assert guild_queue.is_empty is True
+        assert guild_queue.current is sample_song
+
+    def test_is_full_at_max_size(
+        self, guild_queue: GuildQueue, sample_song: Song
+    ) -> None:
+        """The queue is full only once it holds MAX_QUEUE_SIZE songs."""
+        for _ in range(MAX_QUEUE_SIZE - 1):
+            guild_queue.add(sample_song)
+        assert guild_queue.is_full is False
+
+        guild_queue.add(sample_song)
+        assert guild_queue.is_full is True
 
     def test_get_upcoming_songs(self, guild_queue: GuildQueue) -> None:
         """Test getting upcoming songs from queue."""
