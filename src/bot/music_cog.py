@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from copy import copy
+from functools import partial
 
 import discord
 from discord.errors import ConnectionClosed
@@ -241,6 +242,7 @@ class MusicCog(commands.Cog):
                 if guild_id is not None
                 else 0
             )
+            loop = asyncio.get_running_loop()
             try:
                 # Check if Opus is loaded
                 if not discord.opus.is_loaded():
@@ -281,7 +283,6 @@ class MusicCog(commands.Cog):
 
                     if guild_id is not None:
                         queue = self.queue_manager.get_queue(guild_id)
-                        loop = asyncio.get_running_loop()
 
                         def remember_song() -> None:
                             loop.call_soon_threadsafe(queue.mark_played, song)
@@ -290,12 +291,15 @@ class MusicCog(commands.Cog):
 
                     # Play the song
                     source = audio_source
-                    vc.play(
-                        source,
-                        after=lambda e: self._after_play(
-                            ctx, e, had_audio=source.on_first_frame is None
-                        ),
-                    )
+
+                    def finish(error: Exception | None) -> None:
+                        # Runs in the audio thread, but the queue belongs to the loop
+                        had_audio = source.on_first_frame is None
+                        loop.call_soon_threadsafe(
+                            partial(self._after_play, ctx, error, had_audio=had_audio)
+                        )
+
+                    vc.play(source, after=finish)
 
                     logger.info(f"Started playback: {song.title}")
                     logger.info(f"Voice client is playing: {vc.is_playing()}")
@@ -541,7 +545,11 @@ class MusicCog(commands.Cog):
             await ctx.send(msg.ERROR_NOT_PAUSED)
             return
 
-        vc.resume()
+        if ctx.guild and ctx.guild.id in self._pending_speed_restarts:
+            # Speed changed while paused: stopping triggers the pending restart
+            vc.stop()
+        else:
+            vc.resume()
         await ctx.send(msg.get_random(msg.RESUMED))
         if ctx.guild:
             logger.info(f"Playback resumed in guild {ctx.guild.id}")
@@ -623,7 +631,7 @@ class MusicCog(commands.Cog):
                 upcoming_text += song_line
 
             embed.add_field(
-                name=f"Próximas canciones ({len(upcoming)})",
+                name=f"Próximas canciones ({queue.size})",
                 value=upcoming_text,
                 inline=False,
             )
@@ -780,7 +788,9 @@ class MusicCog(commands.Cog):
         current_song = queue.current
         if voice and current_song and (voice.is_playing() or voice.is_paused()):
             self._pending_speed_restarts[ctx.guild.id] = current_song
-            voice.stop()
+            # A paused song stays paused and restarts on !resume
+            if not voice.is_paused():
+                voice.stop()
             await ctx.send(msg.format_message(msg.SPEED_CHANGED, speed=speed_value))
         else:
             await ctx.send(f"Las próximas canciones sonarán a {speed_value}x.")

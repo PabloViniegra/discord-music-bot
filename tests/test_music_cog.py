@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -748,6 +749,7 @@ class TestRepeatCommand:
             assert await asyncio.to_thread(source.read) == frame
             assert queue.last_played is sample_song
             mock_voice_client.play.call_args.kwargs["after"](None)
+            await asyncio.sleep(0)
             assert queue.current is None
 
             with patch("bot.music_cog.asyncio.run_coroutine_threadsafe") as schedule:
@@ -1675,6 +1677,7 @@ class TestQueueProgression:
 
         source.read()
         playing_ctx.voice_client.play.call_args.kwargs["after"](None)
+        await asyncio.sleep(0)
 
         upcoming = queue.next()
         assert (upcoming.title if upcoming else None) == expected
@@ -1716,3 +1719,81 @@ class TestQueueProgression:
 
         assert queue.size == MAX_QUEUE_SIZE
         playing_ctx.send.assert_awaited_once_with(msg.ERROR_QUEUE_FULL)
+
+    @pytest.mark.asyncio
+    async def test_song_end_is_handled_in_the_event_loop(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """The audio thread never touches the queue directly."""
+        source = PlaybackSource(discord.PCMAudio(BytesIO()))
+        music_cog._build_audio_source = AsyncMock(return_value=source)
+        threads: list[int] = []
+        music_cog._play_next = MagicMock(
+            side_effect=lambda _ctx: threads.append(threading.get_ident())
+        )
+        await music_cog._play_song_async(playing_ctx, make_song("A"))
+
+        after = playing_ctx.voice_client.play.call_args.kwargs["after"]
+        await asyncio.to_thread(after, None)
+        await asyncio.sleep(0)
+
+        assert threads == [threading.get_ident()]
+
+    @pytest.mark.asyncio
+    async def test_starts_are_serialized_per_guild(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """Two starts in the same guild never prepare audio at the same time."""
+        preparing = 0
+        overlaps = 0
+
+        async def build(*_args: object) -> PlaybackSource:
+            nonlocal preparing, overlaps
+            preparing += 1
+            overlaps += preparing > 1
+            await asyncio.sleep(0)
+            preparing -= 1
+            return PlaybackSource(discord.PCMAudio(BytesIO()))
+
+        music_cog._build_audio_source = build
+
+        await asyncio.gather(
+            music_cog._play_song_async(playing_ctx, make_song("A")),
+            music_cog._play_song_async(playing_ctx, make_song("B")),
+        )
+
+        assert overlaps == 0
+        playing_ctx.voice_client.play.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_speed_change_while_paused_restarts_on_resume(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """A paused song stays paused after !speed and restarts on !resume."""
+        vc = playing_ctx.voice_client
+        vc.is_paused.return_value = True
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        queue.add(make_song("A"))
+        song = queue.next()
+
+        await music_cog.speed.callback(music_cog, playing_ctx, speed_value=2.0)
+        vc.stop.assert_not_called()
+
+        await music_cog.resume.callback(music_cog, playing_ctx)
+        vc.stop.assert_called_once()
+        vc.resume.assert_not_called()
+        assert music_cog._pending_speed_restarts[playing_ctx.guild.id] is song
+
+    @pytest.mark.asyncio
+    async def test_queue_shows_total_of_waiting_songs(
+        self, music_cog: MusicCog, playing_ctx: MagicMock
+    ) -> None:
+        """The heading counts every waiting song, not only the ten listed."""
+        queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
+        for i in range(12):
+            queue.add(make_song(str(i)))
+
+        await music_cog.queue.callback(music_cog, playing_ctx)
+
+        embed = playing_ctx.send.call_args.kwargs["embed"]
+        assert embed.fields[0].name == "Próximas canciones (12)"

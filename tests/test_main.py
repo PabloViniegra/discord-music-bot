@@ -119,20 +119,14 @@ class TestLoadExtensions:
         mock_bot.load_extension.assert_called_once_with("bot.music_cog")
 
     @pytest.mark.asyncio
-    async def test_load_extensions_handles_error(
-        self, mock_bot: MagicMock, caplog
-    ) -> None:
-        """Test that load_extensions handles errors gracefully."""
+    async def test_load_extensions_propagates_error(self, mock_bot: MagicMock) -> None:
+        """The bot must not start without its commands."""
         mock_bot.load_extension = AsyncMock(
-            side_effect=Exception("Failed to load extension")
+            side_effect=commands.ExtensionFailed("bot.music_cog", RuntimeError("boom"))
         )
 
-        # Should not raise exception
-        with caplog.at_level(logging.ERROR):
+        with pytest.raises(commands.ExtensionFailed):
             await load_extensions(mock_bot)
-
-        # Should log error
-        assert "Failed to load extension bot.music_cog" in caplog.text
 
 
 class TestMain:
@@ -186,6 +180,26 @@ class TestMain:
             main()
 
         mock_setup_logging.assert_called_once_with(expected)
+
+    @patch("bot.main.load_dotenv")
+    @patch("bot.main.setup_logging")
+    def test_main_reads_log_file_from_dotenv(
+        self,
+        mock_setup_logging: MagicMock,
+        mock_load_dotenv: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A LOG_FILE defined only in .env is honoured."""
+        monkeypatch.delenv("DISCORD_TOKEN", raising=False)
+        monkeypatch.delenv("LOG_FILE", raising=False)
+        mock_load_dotenv.side_effect = lambda: monkeypatch.setenv(
+            "LOG_FILE", "dotenv.log"
+        )
+
+        with pytest.raises(SystemExit):
+            main()
+
+        mock_setup_logging.assert_called_once_with("dotenv.log")
 
     @patch("bot.main.load_opus")
     @patch("bot.main.create_bot")
@@ -528,3 +542,28 @@ class TestBotEventsAndSetupHook:
             await on_voice_state_update(member_other, MagicMock(), MagicMock())
 
         voice_client.disconnect.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("still_connected", [False, True])
+    async def test_on_voice_state_update_cleans_up_when_bot_leaves(
+        self, still_connected: bool
+    ) -> None:
+        """Kicking the bot clears its queue, moving it does not."""
+        bot = create_bot()
+        member = MagicMock(spec=discord.Member)
+        member.id = 999
+        member.guild = MagicMock(spec=discord.Guild)
+        member.guild.id = 42
+        after = MagicMock(spec=discord.VoiceState)
+        after.channel = MagicMock() if still_connected else None
+        music_cog = MagicMock()
+
+        with (
+            patch.object(
+                type(bot), "user", new_callable=lambda: property(lambda self: member)
+            ),
+            patch.object(bot, "get_cog", return_value=music_cog),
+        ):
+            await bot.on_voice_state_update(member, MagicMock(), after)
+
+        assert music_cog.cleanup_guild.called is not still_connected

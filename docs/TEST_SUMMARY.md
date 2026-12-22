@@ -63,7 +63,7 @@ tests/
 - `QueueManager`: create/get per guild, guild isolation, `remove_queue`.
 
 ### YouTube client
-- Direct URLs and search queries, empty/missing results, format selection (Opus/WebM priority), HTTP headers propagation, `available_at` wait and cap, `DownloadError` and `UnsupportedError` handling, `YtDlpLogger` warning deduplication.
+- Direct URLs and search queries, empty/missing results, format selection (Opus/WebM priority), HTTP headers propagation, `available_at` wait and cap, `DownloadError` handling, rejection of URLs outside YouTube, playlists limited to their first video, `YtDlpLogger` warning deduplication.
 
 ### Utilities and bot lifecycle
 - `format_duration` (zero, negative, seconds, minutes, hours) and `truncate_string` (normal, exact length, unicode, `max_length <= 3`).

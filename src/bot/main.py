@@ -251,6 +251,11 @@ def create_bot() -> commands.Bot:
         )
         await ctx.send("Algo ha fallado. Vuelve a intentarlo en un momento.")
 
+    def cleanup_guild(guild_id: int) -> None:
+        cleanup = getattr(bot.get_cog("MusicCog"), "cleanup_guild", None)
+        if callable(cleanup):
+            cleanup(guild_id)
+
     @bot.event
     async def on_voice_state_update(
         member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
@@ -262,10 +267,16 @@ def create_bot() -> commands.Bot:
             before: Previous voice state
             after: New voice state
         """
-        # Auto-disconnect if bot is alone in voice channel
-        if not bot.user or member.id == bot.user.id:
+        if not bot.user:
             return
 
+        if member.id == bot.user.id:
+            # Also covers being kicked, where no command clears the queue
+            if after.channel is None:
+                cleanup_guild(member.guild.id)
+            return
+
+        # Auto-disconnect if bot is alone in voice channel
         voice_client = member.guild.voice_client
         if not voice_client or not isinstance(voice_client, discord.VoiceClient):
             return
@@ -276,10 +287,7 @@ def create_bot() -> commands.Bot:
                 logger.info(
                     f"Bot is alone in voice channel, disconnecting from {member.guild.name}"
                 )
-                music_cog = bot.get_cog("MusicCog")
-                cleanup = getattr(music_cog, "cleanup_guild", None)
-                if callable(cleanup):
-                    cleanup(member.guild.id)
+                cleanup_guild(member.guild.id)
                 await voice_client.disconnect(force=False)
 
     return bot
@@ -287,6 +295,9 @@ def create_bot() -> commands.Bot:
 
 async def load_extensions(bot: commands.Bot) -> None:
     """Load all bot extensions/cogs.
+
+    A failure propagates and stops the startup: the bot has no commands without
+    its extensions.
 
     Args:
         bot: Bot instance
@@ -296,23 +307,20 @@ async def load_extensions(bot: commands.Bot) -> None:
     ]
 
     for extension in extensions:
-        try:
-            await bot.load_extension(extension)
-            logger.info(f"Loaded extension: {extension}")
-        except Exception as e:
-            logger.error(f"Failed to load extension {extension}: {e}", exc_info=True)
+        await bot.load_extension(extension)
+        logger.info(f"Loaded extension: {extension}")
 
 
 def main() -> None:
     """Main function to run the bot."""
+    # Load environment variables before logging, which reads LOG_FILE
+    load_dotenv()
+
     # Setup logging first; an empty LOG_FILE disables the file handler
     setup_logging(os.getenv("LOG_FILE", "bot.log") or None)
 
     # Load Opus library for voice support
     load_opus()
-
-    # Load environment variables
-    load_dotenv()
 
     # Get Discord token
     token = os.getenv("DISCORD_TOKEN")
