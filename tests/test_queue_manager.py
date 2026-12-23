@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from bot.queue_manager import MAX_QUEUE_SIZE, GuildQueue, QueueManager, Song
+from bot.queue_manager import MAX_QUEUE_SIZE, GuildQueue, LoopMode, QueueManager, Song
 
 
 class TestSong:
@@ -178,17 +178,17 @@ class TestGuildQueue:
     def test_toggle_loop_mode(self, guild_queue: GuildQueue) -> None:
         """Test toggling loop mode."""
         # Initially off
-        assert guild_queue._loop_mode is False
+        assert guild_queue.loop is LoopMode.OFF
 
         # Toggle on
         result = guild_queue.toggle_loop()
         assert result is True
-        assert guild_queue._loop_mode is True
+        assert guild_queue.loop is LoopMode.SONG
 
         # Toggle off
         result = guild_queue.toggle_loop()
         assert result is False
-        assert guild_queue._loop_mode is False
+        assert guild_queue.loop is LoopMode.OFF
 
     def test_loop_mode_repeats_current_song(
         self, guild_queue: GuildQueue, sample_song: Song
@@ -303,3 +303,77 @@ class TestQueueManager:
         # queue2 should still be empty
         assert queue1.size == 1
         assert queue2.size == 0
+
+
+class TestQueueControls:
+    """Tests for queue loop, reordering and history."""
+
+    @pytest.fixture
+    def queue(self) -> GuildQueue:
+        """Queue playing A, with B, C and D waiting."""
+        queue = GuildQueue(1)
+        queue.add_many([self.song(name) for name in "ABCD"])
+        queue.next()
+        return queue
+
+    @staticmethod
+    def song(name: str) -> Song:
+        """Build a song with a recognizable title."""
+        return Song(name, f"https://{name}", "", 1, "", "Uploader", "Requester")
+
+    @staticmethod
+    def titles(queue: GuildQueue) -> str:
+        """Join the titles of the waiting songs."""
+        return "".join(song.title for song in queue.get_upcoming(100))
+
+    def test_queue_loop_repeats_every_song(self, queue: GuildQueue) -> None:
+        queue.loop = LoopMode.QUEUE
+        played = [song.title for _ in range(5) if (song := queue.next())]
+        assert played == ["B", "C", "D", "A", "B"]
+
+    def test_skip_keeps_song_only_in_queue_loop(self, queue: GuildQueue) -> None:
+        queue.skip_current()
+        assert self.titles(queue) == "BCD"
+        queue.next()
+        queue.loop = LoopMode.QUEUE
+        queue.skip_current()
+        assert self.titles(queue) == "CDB"
+
+    def test_skip_to_in_queue_loop_moves_skipped_to_end(
+        self, queue: GuildQueue
+    ) -> None:
+        queue.loop = LoopMode.QUEUE
+        target = queue.skip_to(1)
+        assert target is not None
+        assert target.title == "C"
+        assert sorted(self.titles(queue)) == ["A", "B", "C", "D"]
+        assert self.titles(queue).startswith("CD")
+
+    def test_skip_to_invalid(self, queue: GuildQueue) -> None:
+        assert queue.skip_to(-1) is None
+        assert queue.skip_to(3) is None
+        assert queue.current is not None
+
+    def test_move(self, queue: GuildQueue) -> None:
+        assert queue.move(0, 2) is not None
+        assert self.titles(queue) == "CDB"
+        assert queue.move(0, 3) is None
+
+    def test_add_many_at_front_keeps_order(self, queue: GuildQueue) -> None:
+        assert queue.add_many([self.song("X"), self.song("Y")], at_front=True) == 2
+        assert self.titles(queue) == "XYBCD"
+
+    def test_add_many_stops_at_limit(self, queue: GuildQueue) -> None:
+        songs = [self.song("X")] * MAX_QUEUE_SIZE
+        assert queue.add_many(songs) == MAX_QUEUE_SIZE - 3
+        assert queue.add_many(songs) == 0
+
+    def test_toggle_turns_off_queue_loop(self, queue: GuildQueue) -> None:
+        queue.loop = LoopMode.QUEUE
+        assert queue.toggle_loop() is False
+        assert queue.loop is LoopMode.OFF
+
+    def test_history(self, queue: GuildQueue) -> None:
+        queue.mark_played(self.song("A"))
+        assert queue.was_played_recently("https://A")
+        assert not queue.was_played_recently("https://B")

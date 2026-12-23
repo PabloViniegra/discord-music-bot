@@ -15,7 +15,7 @@ from discord.ext import commands
 from bot import messages as msg
 from bot.audio_source import PlaybackSource
 from bot.music_cog import MusicCog
-from bot.queue_manager import MAX_QUEUE_SIZE, Song
+from bot.queue_manager import MAX_QUEUE_SIZE, LoopMode, Song
 from bot.youtube_client import AudioUnavailableError, SongNotFoundError, YouTubeError
 
 
@@ -95,6 +95,8 @@ def mock_ctx(
     ctx.author = mock_author
     ctx.voice_client = None
     ctx.send = AsyncMock()
+    ctx.interaction = None
+    ctx.channel = MagicMock(spec=discord.TextChannel)
     return ctx
 
 
@@ -717,7 +719,7 @@ class TestLoopCommand:
 
         await music_cog.loop.callback(music_cog, mock_ctx)
 
-        assert queue.loop_mode is False
+        assert queue.loop is LoopMode.OFF
         mock_ctx.send.assert_awaited_once_with("Bucle desactivado.")
 
 
@@ -762,7 +764,7 @@ class TestRepeatCommand:
         assert queue.current.url == sample_song.url
         assert queue.current.requester == str(mock_ctx.author)
         assert queue.is_empty
-        assert queue.loop_mode is False
+        assert queue.loop is LoopMode.OFF
 
     @pytest.mark.asyncio
     async def test_empty_audio_keeps_previously_played_song(
@@ -1045,7 +1047,10 @@ class TestSpeedCommand:
         # Verify speed was saved
         assert music_cog.playback_speeds[mock_ctx.guild.id] == 1.5
         mock_voice_client.stop.assert_called_once()
-        assert music_cog._pending_speed_restarts[mock_ctx.guild.id] == current_song
+        assert music_cog._pending_restarts[mock_ctx.guild.id] == (
+            current_song,
+            0.0,
+        )
 
     @pytest.mark.asyncio
     async def test_speed_valid_without_current_song_does_not_stop(
@@ -1231,7 +1236,7 @@ class TestAfterPlayMethod:
             uploader="Uploader",
             requester="Requester",
         )
-        music_cog._pending_speed_restarts[mock_ctx.guild.id] = song
+        music_cog._pending_restarts[mock_ctx.guild.id] = (song, 0.0)
         music_cog._play_next = MagicMock()
 
         with patch("bot.music_cog.asyncio.run_coroutine_threadsafe") as mock_run:
@@ -1239,7 +1244,7 @@ class TestAfterPlayMethod:
 
             mock_run.assert_called_once()
             music_cog._play_next.assert_not_called()
-            assert mock_ctx.guild.id not in music_cog._pending_speed_restarts
+            assert mock_ctx.guild.id not in music_cog._pending_restarts
 
 
 class TestPlaySongAsync:
@@ -1322,8 +1327,8 @@ class TestPlaySongAsync:
         source = mock_voice_client.play.call_args.args[0]
         assert source.volume == 0.8
         assert "-filter:a atempo=1.5" in ffmpeg.call_args.kwargs["options"]
-        mock_ctx.send.assert_awaited_once()
-        embed = mock_ctx.send.call_args.kwargs["embed"]
+        mock_ctx.channel.send.assert_awaited_once()
+        embed = mock_ctx.channel.send.call_args.kwargs["embed"]
         field_names = [f.name for f in embed.fields]
         assert "Velocidad" in field_names
         assert "Volumen" in field_names
@@ -1542,12 +1547,12 @@ class TestVoiceControlAndEdgeCases:
         """cleanup_guild clears both queue and pending speed restarts."""
         queue = music_cog.queue_manager.get_queue(123)
         queue.add(sample_song)
-        music_cog._pending_speed_restarts[123] = sample_song
+        music_cog._pending_restarts[123] = (sample_song, 0.0)
 
         music_cog.cleanup_guild(123)
 
         assert queue.is_empty is True
-        assert 123 not in music_cog._pending_speed_restarts
+        assert 123 not in music_cog._pending_restarts
 
     @pytest.mark.asyncio
     async def test_setup_registers_cog(self, mock_bot: MagicMock) -> None:
@@ -1617,12 +1622,12 @@ class TestQueueProgression:
     ) -> None:
         """A skipped song is not restarted by an earlier speed change."""
         guild_id = playing_ctx.guild.id
-        music_cog._pending_speed_restarts[guild_id] = make_song("A")
+        music_cog._pending_restarts[guild_id] = (make_song("A"), 0.0)
         playing_ctx.voice_client.is_playing.return_value = True
 
         await music_cog.skip.callback(music_cog, playing_ctx)
 
-        assert guild_id not in music_cog._pending_speed_restarts
+        assert guild_id not in music_cog._pending_restarts
 
     @pytest.mark.asyncio
     async def test_clear_keeps_current_song(
@@ -1690,7 +1695,7 @@ class TestQueueProgression:
         source = PlaybackSource(discord.PCMAudio(BytesIO()))
         source.cleanup = MagicMock()
         music_cog._build_audio_source = AsyncMock(return_value=source)
-        playing_ctx.send.side_effect = discord.Forbidden(
+        playing_ctx.channel.send.side_effect = discord.Forbidden(
             MagicMock(status=403, reason="Forbidden"), "Missing Permissions"
         )
         queue = music_cog.queue_manager.get_queue(playing_ctx.guild.id)
@@ -1782,7 +1787,7 @@ class TestQueueProgression:
         await music_cog.resume.callback(music_cog, playing_ctx)
         vc.stop.assert_called_once()
         vc.resume.assert_not_called()
-        assert music_cog._pending_speed_restarts[playing_ctx.guild.id] is song
+        assert music_cog._pending_restarts[playing_ctx.guild.id] == (song, 0.0)
 
     @pytest.mark.asyncio
     async def test_queue_shows_total_of_waiting_songs(

@@ -5,10 +5,21 @@ from __future__ import annotations
 import logging
 import random
 from collections import deque
+from collections.abc import Sequence
+from enum import Enum
 
 logger = logging.getLogger("discord_bot.queue")
 
 MAX_QUEUE_SIZE = 100
+MAX_HISTORY_SIZE = 50
+
+
+class LoopMode(Enum):
+    """What the queue repeats."""
+
+    OFF = "off"
+    SONG = "canción"
+    QUEUE = "cola"
 
 
 class Song:
@@ -67,7 +78,8 @@ class GuildQueue:
         self._queue: deque[Song] = deque()
         self._current: Song | None = None
         self.last_played: Song | None = None
-        self._loop_mode = False
+        self.loop = LoopMode.OFF
+        self._history: deque[str] = deque(maxlen=MAX_HISTORY_SIZE)
 
     def add(self, song: Song) -> None:
         """Add a song to the queue.
@@ -78,9 +90,37 @@ class GuildQueue:
         self._queue.append(song)
         logger.info(f"Added song to queue (guild {self.guild_id}): {song.title}")
 
+    def add_many(self, songs: Sequence[Song], *, at_front: bool = False) -> int:
+        """Add as many songs as fit, keeping their order.
+
+        Args:
+            songs: Songs to add
+            at_front: Place them before the waiting songs instead of after
+
+        Returns:
+            Number of songs added
+        """
+        accepted = songs[: max(0, MAX_QUEUE_SIZE - len(self._queue))]
+        if at_front:
+            self._queue.extendleft(reversed(accepted))
+        else:
+            self._queue.extend(accepted)
+        logger.info(f"Added {len(accepted)} songs to queue (guild {self.guild_id})")
+        return len(accepted)
+
     def mark_played(self, song: Song) -> None:
         """Record the song after its first audio frame is read."""
         self.last_played = song
+        self.remember(song.url)
+
+    def remember(self, url: str) -> None:
+        """Keep a song URL in the recent history that autoplay avoids."""
+        if url not in self._history:
+            self._history.append(url)
+
+    def was_played_recently(self, url: str) -> bool:
+        """Check if a song URL is in the recent history."""
+        return url in self._history
 
     def next(self) -> Song | None:
         """Get the next song from the queue.
@@ -88,11 +128,14 @@ class GuildQueue:
         Returns:
             Next song or None if queue is empty
         """
-        if self._loop_mode and self._current:
+        if self.loop is LoopMode.SONG and self._current:
             logger.info(
                 f"Looping current song (guild {self.guild_id}): {self._current.title}"
             )
             return self._current
+
+        if self.loop is LoopMode.QUEUE and self._current:
+            self._queue.append(self._current)
 
         if not self._queue:
             self._current = None
@@ -143,6 +186,51 @@ class GuildQueue:
         """Forget the current song so that next() advances even in loop mode."""
         self._current = None
 
+    def skip_current(self) -> None:
+        """Leave the current song; queue loop keeps it for the next round."""
+        if self.loop is LoopMode.QUEUE and self._current:
+            self._queue.append(self._current)
+        self._current = None
+
+    def skip_to(self, index: int) -> Song | None:
+        """Leave the current song and make a waiting one the next to play.
+
+        The songs in between are dropped, or moved to the end in queue loop.
+
+        Args:
+            index: Position in queue (0-based)
+
+        Returns:
+            Song that will play next or None if index is invalid
+        """
+        if not 0 <= index < len(self._queue):
+            return None
+        target = self._queue[index]
+        self.skip_current()
+        for _ in range(index):
+            skipped = self._queue.popleft()
+            if self.loop is LoopMode.QUEUE:
+                self._queue.append(skipped)
+        return target
+
+    def move(self, origin: int, destination: int) -> Song | None:
+        """Move a waiting song to another position.
+
+        Args:
+            origin: Current position (0-based)
+            destination: New position (0-based)
+
+        Returns:
+            Moved song or None if either position is invalid
+        """
+        size = len(self._queue)
+        if not (0 <= origin < size and 0 <= destination < size):
+            return None
+        song = self._queue[origin]
+        del self._queue[origin]
+        self._queue.insert(destination, song)
+        return song
+
     def clear_upcoming(self) -> None:
         """Clear the waiting songs and keep the current one."""
         self._queue.clear()
@@ -166,25 +254,25 @@ class GuildQueue:
         return list(self._queue)[:limit]
 
     def toggle_loop(self) -> bool:
-        """Toggle loop mode.
+        """Turn off any active loop, or loop the current song if there is none.
 
         Returns:
-            New loop mode state
+            True if the current song will now loop
         """
-        self._loop_mode = not self._loop_mode
-        logger.info(
-            f"Loop mode {'enabled' if self._loop_mode else 'disabled'} (guild {self.guild_id})"
-        )
-        return self._loop_mode
+        self.loop = LoopMode.SONG if self.loop is LoopMode.OFF else LoopMode.OFF
+        logger.info(f"Loop mode {self.loop.name} (guild {self.guild_id})")
+        return self.loop is LoopMode.SONG
 
-    @property
-    def loop_mode(self) -> bool:
-        """Check if loop mode is enabled.
+    def cycle_loop(self) -> LoopMode:
+        """Switch to the next loop mode: off, song, queue.
 
         Returns:
-            True if loop mode is active
+            New loop mode
         """
-        return self._loop_mode
+        modes = list(LoopMode)
+        self.loop = modes[(modes.index(self.loop) + 1) % len(modes)]
+        logger.info(f"Loop mode {self.loop.name} (guild {self.guild_id})")
+        return self.loop
 
     def shuffle(self) -> None:
         """Shuffle the queue randomly."""

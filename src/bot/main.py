@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
@@ -172,8 +173,15 @@ class MusicBot(commands.Bot):
     """Custom Bot subclass using discord.py's setup_hook for extension loading."""
 
     async def setup_hook(self) -> None:
-        """Load bot extensions during startup on the active event loop."""
+        """Load bot extensions and publish their slash commands."""
         await load_extensions(self)
+        try:
+            synced = await self.tree.sync()
+        except discord.HTTPException as e:
+            # Prefix commands work without them
+            logger.error(f"Could not sync slash commands: {e}", exc_info=True)
+        else:
+            logger.info(f"Synced {len(synced)} slash commands")
 
 
 def create_bot() -> commands.Bot:
@@ -193,6 +201,11 @@ def create_bot() -> commands.Bot:
         intents=intents,
         # Song titles are untrusted text and must never ping anyone
         allowed_mentions=discord.AllowedMentions.none(),
+        # Every command needs a server with voice channels
+        allowed_contexts=app_commands.AppCommandContext(
+            guild=True, dm_channel=False, private_channel=False
+        ),
+        allowed_installs=app_commands.AppInstallationType(guild=True, user=False),
         help_command=MyHelp(command_attrs={"help": "Muestra los comandos del bot."}),
     )
 

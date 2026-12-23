@@ -6,7 +6,15 @@ duration formatting and string truncation.
 
 from __future__ import annotations
 
-from bot.utils import format_duration, truncate_string
+import pytest
+
+from bot.utils import (
+    format_duration,
+    parse_time,
+    progress_bar,
+    split_text,
+    truncate_string,
+)
 
 
 class TestFormatDuration:
@@ -113,3 +121,42 @@ class TestTruncateString:
         assert truncate_string("Hello", 1) == "H"
         assert truncate_string("Hello", 0) == ""
         assert truncate_string("Hello", -5) == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("90", 90),
+        (" 1:30 ", 90),
+        ("1:02:03", 3723),
+        ("0", 0),
+        ("90:00", 5400),
+        ("1:75", None),
+        ("1:75:00", None),
+        ("1:2:3:4", None),
+        ("1:", None),
+        ("-5", None),
+        ("abc", None),
+        ("", None),
+    ],
+)
+def test_parse_time(text: str, expected: int | None) -> None:
+    assert parse_time(text) == expected
+
+
+def test_split_text_breaks_at_lines() -> None:
+    assert split_text("aaa\nbbb\nccc", 7) == ["aaa\nbbb", "ccc"]
+
+
+def test_split_text_cuts_long_lines() -> None:
+    assert split_text("a" * 5, 2) == ["aa", "aa", "a"]
+
+
+def test_split_text_blank() -> None:
+    assert split_text(" \n ", 10) == []
+
+
+def test_progress_bar_limits() -> None:
+    assert progress_bar(0, 100, 5) == "●────"
+    assert progress_bar(50, 100, 5) == "━━●──"
+    assert progress_bar(500, 100, 5) == "━━━━●"

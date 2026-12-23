@@ -19,12 +19,23 @@ FRESH_STREAM_MAX_AGE_SECONDS = 300.0
 
 
 class PlaybackSource(discord.PCMVolumeTransformer[discord.AudioSource]):
-    """PCM source that signals when its first audio frame is read."""
+    """PCM source that tracks its position and signals its first audio frame."""
 
     on_first_frame: Callable[[], None] | None = None
+    start: float = 0.0
+    speed: float = 1.0
+    _frames_read: int = 0
+
+    @property
+    def position(self) -> float:
+        """Current position in the song, in seconds."""
+        elapsed = self._frames_read * discord.opus.Encoder.FRAME_LENGTH / 1000
+        return self.start + elapsed * self.speed
 
     def read(self) -> bytes:
         audio = super().read()
+        if audio:
+            self._frames_read += 1
         if audio and self.on_first_frame is not None:
             on_first_frame = self.on_first_frame
             self.on_first_frame = None
@@ -62,7 +73,11 @@ async def resolve_stream(
             else {}
         )
         logger.info("Using fresh stream URL from yt-dlp")
-        return str(fresh_stream["audio_url"]), http_headers
+        # Restarting the song (seek, speed) must not run yt-dlp again
+        song.audio_url = str(fresh_stream["audio_url"])
+        song.http_headers = http_headers
+        song.extracted_at = time.monotonic()
+        return song.audio_url, song.http_headers
 
     if song.audio_url:
         logger.warning("Fresh stream URL unavailable, using cached URL")
@@ -110,6 +125,7 @@ def create_audio_source(
     *,
     speed: float,
     volume: float,
+    start: float = 0.0,
 ) -> PlaybackSource:
     """Create the FFmpeg source Discord will read from.
 
@@ -118,6 +134,7 @@ def create_audio_source(
         http_headers: Headers needed to open the stream.
         speed: Playback speed multiplier.
         volume: Volume multiplier.
+        start: Position in the song where playback begins, in seconds.
 
     Returns:
         PCM source with the requested speed and volume.
@@ -129,9 +146,15 @@ def create_audio_source(
             f"{ffmpeg_options['options']} -filter:a {atempo_filter}"
         )
 
+    if start > 0:
+        ffmpeg_options["before_options"] += f" -ss {start:.2f}"
+
     ffmpeg_source = discord.FFmpegPCMAudio(
         stream_url,
         before_options=ffmpeg_options["before_options"],
         options=ffmpeg_options["options"],
     )
-    return PlaybackSource(ffmpeg_source, volume=volume)
+    source = PlaybackSource(ffmpeg_source, volume=volume)
+    source.start = start
+    source.speed = speed
+    return source

@@ -32,7 +32,9 @@ from bot.youtube_client import (
     YouTubeError,
     YtDlpLogger,
     _resolve_cookiefile,
+    fetch_suggestions,
     get_ffmpeg_options_with_headers,
+    is_playlist_url,
 )
 
 YOUTUBE_LOGGER = "discord_bot.youtube"
@@ -722,3 +724,93 @@ class TestYouTubeCookies:
 
         assert _resolve_cookiefile() is None
         assert any("YOUTUBE_COOKIES" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("https://www.youtube.com/playlist?list=PL1", True),
+        ("https://music.youtube.com/playlist?list=PL1", True),
+        ("https://www.youtube.com/watch?v=x&list=PL1", False),
+        ("https://www.youtube.com/playlist", False),
+        ("playlist de rock", False),
+        ("http://[broken", False),
+    ],
+)
+def test_is_playlist_url(query: str, expected: bool) -> None:
+    assert is_playlist_url(query) is expected
+
+
+async def test_fetch_suggestions() -> None:
+    with patch(
+        "bot.youtube_client.fetch_json", AsyncMock(return_value=["q", ["q1", "q2"]])
+    ):
+        assert await fetch_suggestions("q") == ["q1", "q2"]
+
+
+@pytest.mark.parametrize(
+    "outcome", [{"side_effect": TimeoutError()}, {"return_value": []}]
+)
+async def test_fetch_suggestions_failure(outcome: dict[str, Any]) -> None:
+    with patch("bot.youtube_client.fetch_json", AsyncMock(**outcome)):
+        assert await fetch_suggestions("q") == []
+
+
+class TestListings:
+    """Tests for search, playlists and related songs."""
+
+    ENTRIES = [
+        {
+            "id": "one",
+            "title": "One",
+            "duration": 61.0,
+            "uploader": "Channel",
+            "thumbnails": [{"url": "small"}, {"url": "big"}],
+        },
+        {"id": "gone", "title": "[Private video]"},
+        None,
+        {"id": "live", "title": "Live", "duration": None},
+    ]
+
+    async def test_get_playlist(self) -> None:
+        with patch("bot.youtube_client.yt_dlp.YoutubeDL") as ydl:
+            ydl.return_value.extract_info.return_value = {"entries": self.ENTRIES}
+            videos = await YouTubeClient().get_playlist("https://list", 30)
+
+        assert ydl.call_args.args[0]["playlistend"] == 30
+        assert videos == [
+            {
+                "title": "One",
+                "url": "https://www.youtube.com/watch?v=one",
+                "duration": 61,
+                "thumbnail": "big",
+                "uploader": "Channel",
+            },
+            {
+                "title": "Live",
+                "url": "https://www.youtube.com/watch?v=live",
+                "duration": 0,
+                "thumbnail": "",
+                "uploader": "Unknown",
+            },
+        ]
+
+    async def test_search_and_related_targets(self) -> None:
+        with patch("bot.youtube_client.yt_dlp.YoutubeDL") as ydl:
+            extract = ydl.return_value.extract_info
+            extract.return_value = None
+            client = YouTubeClient()
+            assert await client.search("some song") == []
+            assert await client.get_related("https://www.youtube.com/watch?v=abc") == []
+            assert await client.get_related("https://example.com/") == []
+
+        assert [call.args[0] for call in extract.call_args_list] == [
+            "ytsearch5:some song",
+            "https://www.youtube.com/watch?v=abc&list=RDabc",
+        ]
+
+    async def test_private_playlist(self) -> None:
+        with patch("bot.youtube_client.yt_dlp.YoutubeDL") as ydl:
+            ydl.return_value.extract_info.side_effect = DownloadError("private")
+            with pytest.raises(YouTubeError):
+                await YouTubeClient().get_playlist("https://list", 30)

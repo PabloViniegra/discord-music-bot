@@ -12,9 +12,13 @@ import shlex
 import tempfile
 import time
 from typing import Any, NamedTuple, cast
+from urllib.parse import parse_qs, urlparse
 
+import aiohttp
 import yt_dlp
 from yt_dlp.utils import DownloadError
+
+from bot.http_client import fetch_json
 
 logger = logging.getLogger("discord_bot.youtube")
 
@@ -37,6 +41,13 @@ YDL_OPTIONS: dict[str, Any] = {
     "source_address": "0.0.0.0",  # Bind to IPv4 to avoid IPv6 issues
     "color": "never",  # No ANSI colour codes in logs or exception messages
 }
+
+SUGGESTIONS_URL = "https://suggestqueries.google.com/complete/search"
+# Discord drops autocomplete answers that take longer than 3 seconds
+SUGGESTIONS_TIMEOUT_SECONDS = 2.0
+
+RELATED_LIMIT = 25
+UNPLAYABLE_TITLES = {"[Private video]", "[Deleted video]"}
 
 # FFmpeg options for audio streaming
 FFMPEG_OPTIONS = {
@@ -118,6 +129,49 @@ class YtDlpLogger:
         logger.error("yt-dlp: %s", msg)
 
 
+def is_playlist_url(query: str) -> bool:
+    """Check if the query links to a playlist page.
+
+    A video opened from a playlist (``watch?v=...&list=...``) is still a video.
+
+    Args:
+        query: URL or search text
+
+    Returns:
+        True for ``/playlist?list=...`` URLs
+    """
+    try:
+        url = urlparse(query.strip())
+    except ValueError:
+        return False
+    return (
+        url.scheme in ("http", "https")
+        and url.path.rstrip("/") == "/playlist"
+        and "list" in parse_qs(url.query)
+    )
+
+
+async def fetch_suggestions(text: str) -> list[str]:
+    """Get YouTube search suggestions for a partially typed query.
+
+    Args:
+        text: Text typed so far
+
+    Returns:
+        Suggested queries, empty if YouTube does not answer
+    """
+    try:
+        data = await fetch_json(
+            SUGGESTIONS_URL,
+            {"client": "firefox", "ds": "yt", "hl": "es", "q": text},
+            timeout=SUGGESTIONS_TIMEOUT_SECONDS,
+        )
+        return [str(suggestion) for suggestion in data[1]]
+    except (aiohttp.ClientError, TimeoutError, ValueError, LookupError, TypeError) as e:
+        logger.warning("Could not get search suggestions: %r", e)
+        return []
+
+
 def get_ffmpeg_options_with_headers(
     http_headers: dict[str, str] | None = None,
 ) -> dict[str, str]:
@@ -193,6 +247,12 @@ class YouTubeClient:
             params["cookiefile"] = cookiefile
             logger.info("YouTube cookies enabled for yt-dlp authentication")
         self._ydl = yt_dlp.YoutubeDL(params)  # type: ignore[arg-type]
+        self._listing_params: dict[str, Any] = {
+            **params,
+            "extract_flat": "in_playlist",
+            "noplaylist": False,
+        }
+        del self._listing_params["playlist_items"]
         # YoutubeDL is not thread-safe; extractions share it from executor threads
         self._extract_lock = asyncio.Lock()
 
@@ -287,13 +347,39 @@ class YouTubeClient:
             AudioUnavailableError: If yt-dlp fails to extract the video
             YouTubeError: On any other unexpected failure
         """
-        loop = asyncio.get_running_loop()
         is_url = query.lower().startswith(("http://", "https://"))
         target = query if is_url else f"ytsearch1:{query}"
-        extract = functools.partial(self._ydl.extract_info, target, download=False)
+        async with self._extract_lock:
+            info = await self._run(self._ydl, target, query)
+        if info and "entries" in info:
+            # Search results: take the first video yt-dlp resolved
+            info = next((entry for entry in info["entries"] or () if entry), None)
+        if not info:
+            logger.warning("No results for query %r", query)
+            raise SongNotFoundError(f"No results for {query!r}")
+        return info
+
+    async def _run(
+        self, ydl: yt_dlp.YoutubeDL, target: str, query: str
+    ) -> dict[str, Any] | None:
+        """Run a yt-dlp extraction off the event loop and translate its errors.
+
+        Args:
+            ydl: yt-dlp instance, not in use by any other thread
+            target: URL or search expression for yt-dlp
+            query: What the user asked for, for logging
+
+        Returns:
+            yt-dlp info dict, if any
+
+        Raises:
+            SongNotFoundError: If the URL is not supported
+            AudioUnavailableError: If yt-dlp fails to extract it
+            YouTubeError: On any other unexpected failure
+        """
+        extract = functools.partial(ydl.extract_info, target, download=False)
         try:
-            async with self._extract_lock:
-                data = await loop.run_in_executor(None, extract)
+            data = await asyncio.get_running_loop().run_in_executor(None, extract)
         except DownloadError as e:
             if "No suitable extractor" in str(e):
                 logger.warning("Unsupported URL in query %r", query)
@@ -305,14 +391,92 @@ class YouTubeClient:
             logger.error("Error extracting info for %r: %s", query, e, exc_info=True)
             raise YouTubeError(f"Unexpected error extracting {query!r}") from e
 
-        info = cast("dict[str, Any] | None", data)
-        if info and "entries" in info:
-            # Search results: take the first video yt-dlp resolved
-            info = next((entry for entry in info["entries"] or () if entry), None)
-        if not info:
-            logger.warning("No results for query %r", query)
-            raise SongNotFoundError(f"No results for {query!r}")
-        return info
+        return cast("dict[str, Any] | None", data)
+
+    async def _list_videos(self, target: str, limit: int) -> list[dict[str, Any]]:
+        """List videos without extracting their audio, in one or a few requests.
+
+        Args:
+            target: Playlist URL or search expression
+            limit: Maximum number of videos
+
+        Returns:
+            Dictionaries with title, url, duration, thumbnail and uploader
+
+        Raises:
+            YouTubeError: If YouTube cannot be queried
+        """
+        # A separate instance per call, so listings do not wait for extractions
+        params: dict[str, Any] = {**self._listing_params, "playlistend": limit}
+        ydl = yt_dlp.YoutubeDL(params)  # type: ignore[arg-type]
+        info = await self._run(ydl, target, target)
+        videos: list[dict[str, Any]] = []
+        for entry in (info or {}).get("entries") or ():
+            if (
+                not entry
+                or not entry.get("id")
+                or entry.get("title") in UNPLAYABLE_TITLES
+            ):
+                continue
+            thumbnails = entry.get("thumbnails") or [{}]
+            videos.append(
+                {
+                    "title": entry.get("title") or "Unknown",
+                    "url": f"https://www.youtube.com/watch?v={entry['id']}",
+                    "duration": int(entry.get("duration") or 0),
+                    "thumbnail": thumbnails[-1].get("url") or "",
+                    "uploader": entry.get("uploader") or "Unknown",
+                }
+            )
+        return videos
+
+    async def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Search YouTube.
+
+        Args:
+            query: Search text
+            limit: Maximum number of results
+
+        Returns:
+            Videos found, without audio URL
+
+        Raises:
+            YouTubeError: If the search fails
+        """
+        return await self._list_videos(f"ytsearch{limit}:{query}", limit)
+
+    async def get_playlist(self, url: str, limit: int) -> list[dict[str, Any]]:
+        """List the videos of a playlist.
+
+        Args:
+            url: Playlist URL
+            limit: Maximum number of videos
+
+        Returns:
+            Playlist videos, without audio URL
+
+        Raises:
+            YouTubeError: If the playlist is private or cannot be read
+        """
+        return await self._list_videos(url, limit)
+
+    async def get_related(self, webpage_url: str) -> list[dict[str, Any]]:
+        """List songs related to a video, taken from its YouTube mix.
+
+        Args:
+            webpage_url: YouTube video URL
+
+        Returns:
+            Related videos, without audio URL
+
+        Raises:
+            YouTubeError: If the mix cannot be read
+        """
+        video_id = parse_qs(urlparse(webpage_url).query).get("v", [""])[0]
+        if not video_id:
+            return []
+        mix_url = f"https://www.youtube.com/watch?v={video_id}&list=RD{video_id}"
+        return await self._list_videos(mix_url, RELATED_LIMIT)
 
     async def _wait_until_available(
         self, stream: _AudioStream, webpage_url: str
@@ -368,7 +532,7 @@ class YouTubeClient:
             "title": data.get("title", "Unknown"),
             "url": webpage_url,
             "audio_url": stream.url,
-            "duration": data.get("duration", 0),
+            "duration": int(data.get("duration") or 0),  # None in live streams
             "thumbnail": data.get("thumbnail", ""),
             "uploader": data.get("uploader", "Unknown"),
             "http_headers": stream.http_headers,

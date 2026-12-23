@@ -1,12 +1,18 @@
 """Tests for stream selection and FFmpeg source construction."""
 
 import time
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
 
-from bot.audio_source import _build_atempo_filter, create_audio_source, resolve_stream
+from bot.audio_source import (
+    PlaybackSource,
+    _build_atempo_filter,
+    create_audio_source,
+    resolve_stream,
+)
 from bot.queue_manager import Song
 
 
@@ -93,3 +99,30 @@ def test_create_audio_source_applies_headers_speed_and_volume() -> None:
     assert ffmpeg.call_args.args[0] == "https://fresh.example/audio"
     assert "User-Agent: TestAgent" in ffmpeg.call_args.kwargs["before_options"]
     assert "-filter:a atempo=1.5" in ffmpeg.call_args.kwargs["options"]
+
+
+async def test_resolve_stream_keeps_refreshed_url(sample_song: Song) -> None:
+    """Seeking right after a refresh does not run yt-dlp again."""
+    refresh = AsyncMock(return_value={"audio_url": "https://fresh.example/audio"})
+    first = await resolve_stream(sample_song, refresh)
+    assert await resolve_stream(sample_song, refresh) == first
+    refresh.assert_awaited_once()
+
+
+def test_source_starts_at_position() -> None:
+    frame = b"\x01\x00" * 1920
+    with patch(
+        "bot.audio_source.discord.FFmpegPCMAudio",
+        return_value=discord.PCMAudio(BytesIO(frame * 2)),
+    ) as ffmpeg:
+        source = create_audio_source(
+            "https://audio", {}, speed=2.0, volume=1.0, start=90.0
+        )
+
+    assert "-ss 90.00" in ffmpeg.call_args.kwargs["before_options"]
+    assert isinstance(source, PlaybackSource)
+    assert source.position == 90.0
+    for _ in range(3):  # The third read finds no audio
+        source.read()
+    # Two 20 ms frames at double speed
+    assert source.position == pytest.approx(90.08)

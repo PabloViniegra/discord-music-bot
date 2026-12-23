@@ -58,6 +58,40 @@ LOOP_ENABLED = "Bucle activado. La canción se repetirá hasta que lo desactives
 
 LOOP_DISABLED = "Bucle desactivado."
 
+LOOP_QUEUE_ENABLED = "Bucle de cola activado. Al terminar, vuelve a empezar."
+
+AUTOPLAY_ENABLED = (
+    "Autoplay activado. Cuando se acabe la cola, seguiré con canciones parecidas."
+)
+
+AUTOPLAY_DISABLED = "Autoplay desactivado."
+
+AUTOPLAY_REQUESTER = "Autoplay"
+
+PREPARING_SONG = "Preparando **{title}**."
+
+PLAYLIST_ADDED = "He añadido {count} canciones de la playlist."
+
+PLAYLIST_TRUNCATED = " No caben más: el límite de la cola es de {limit}."
+
+SEARCH_TITLE = "Resultados de la búsqueda"
+
+SEARCH_PLACEHOLDER = "Elige una canción"
+
+SEARCH_CHOSEN = "Has elegido **{title}**."
+
+SEARCH_EXPIRED = "La búsqueda ha caducado. Vuelve a usar `!search`."
+
+SEEK_DONE = "Voy a {time}."
+
+SEEK_ON_RESUME = "Al reanudar, la canción seguirá desde {time}."
+
+SONG_MOVED = "**{title}** pasa a la posición {position}."
+
+SKIPPED_TO = "Saltamos a **{title}**."
+
+PLAYER_PAUSED = "En pausa"
+
 QUEUE_CLEARED = "He vaciado la cola."
 
 SONG_REMOVED = "He quitado de la cola"
@@ -100,6 +134,30 @@ ERROR_QUEUE_FULL = "La cola está llena. Espera a que termine alguna canción."
 
 ERROR_INVALID_INDEX = (
     "No hay ninguna canción en esa posición. Consulta la lista con `!queue`."
+)
+
+ERROR_PLAYLIST_UNAVAILABLE = "No pude leer esa playlist. Comprueba que sea pública o que tenga el enlace activado."
+
+ERROR_AUTOPLAY_EMPTY = "No he encontrado más canciones parecidas que pueda reproducir. Pon otra con `!play`."
+
+ERROR_INVALID_LOOP = "Elige `canción`, `cola` u `off`."
+
+ERROR_INVALID_TIME = "Escribe el momento así: `90`, `1:30` o `1:02:03`."
+
+ERROR_SEEK_OUT_OF_RANGE = "La canción solo dura {duration}."
+
+ERROR_SEEK_LIVE = "No puedo moverme dentro de un directo."
+
+ERROR_NOT_YOUR_SEARCH = "Esta búsqueda es de otra persona. Usa `!search` para la tuya."
+
+ERROR_LYRICS_NO_SONG = (
+    "No suena nada. Dime qué canción buscas: `!lyrics artista título`."
+)
+
+ERROR_LYRICS_NOT_FOUND = "No encontré la letra. Prueba con `!lyrics artista título`."
+
+ERROR_LYRICS_UNAVAILABLE = (
+    "El servicio de letras no responde. Vuelve a intentarlo en un momento."
 )
 
 ERROR_UNEXPECTED = "Algo ha fallado. Vuelve a intentarlo en un momento."

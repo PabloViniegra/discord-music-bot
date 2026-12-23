@@ -139,6 +139,8 @@ def mock_ctx(
     ctx.author = mock_author
     ctx.voice_client = None
     ctx.send = AsyncMock()
+    ctx.interaction = None
+    ctx.channel = MagicMock(spec=discord.TextChannel)
     ctx.send_help = AsyncMock()
     ctx.typing = MagicMock()
     ctx.typing.return_value.__aenter__ = AsyncMock()

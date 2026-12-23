@@ -22,6 +22,7 @@ from bot.main import (
     main,
     setup_logging,
 )
+from bot.music_cog import MusicCog
 
 
 class TestSetupLogging:
@@ -412,9 +413,37 @@ class TestBotEventsAndSetupHook:
         """setup_hook delegates to load_extensions."""
         bot = create_bot()
         assert isinstance(bot, MusicBot)
-        with patch("bot.main.load_extensions", new_callable=AsyncMock) as mock_load:
+        with (
+            patch("bot.main.load_extensions", new_callable=AsyncMock) as mock_load,
+            patch.object(bot.tree, "sync", AsyncMock(return_value=[])) as sync,
+        ):
             await bot.setup_hook()
             mock_load.assert_awaited_once_with(bot)
+            sync.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
+    async def test_setup_hook_survives_failed_sync(self) -> None:
+        """Prefix commands keep working if Discord rejects the slash commands."""
+        bot = create_bot()
+        error = discord.HTTPException(MagicMock(status=500, reason="Error"), "boom")
+        with (
+            patch("bot.main.load_extensions", new_callable=AsyncMock),
+            patch.object(bot.tree, "sync", AsyncMock(side_effect=error)),
+        ):
+            await bot.setup_hook()
+
+    @pytest.mark.asyncio
+    async def test_every_command_fits_discord_limits(self) -> None:
+        """All commands but help are also slash commands, within Discord's limits."""
+        bot = create_bot()
+        await bot.add_cog(MusicCog(bot))
+
+        slash = bot.tree.get_commands()
+
+        assert {c.name for c in slash} == {c.name for c in bot.commands} - {"help"}
+        assert all(1 <= len(c.description) <= 100 for c in slash)
+        # The help embed uses one field per command
+        assert len(bot.commands) <= 25
 
     @pytest.mark.asyncio
     async def test_on_ready_sets_presence(self) -> None:

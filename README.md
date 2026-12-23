@@ -4,9 +4,13 @@ Bot de música para Discord que reproduce audio de YouTube por URL o búsqueda, 
 
 ## Características
 
-- Reproducción desde YouTube por URL directa o búsqueda de texto
+- Reproducción desde YouTube por URL directa, búsqueda de texto o playlist
+- Comandos con prefijo `!` y comandos slash `/`, con sugerencias al escribir la canción
+- Panel de la canción en curso con progreso y botones para pausar, saltar, repetir y ver la cola
+- Autoplay de canciones parecidas cuando se acaba la cola
+- Letra de la canción en curso o de la que pidas (LRCLIB)
 - Cola independiente por servidor
-- Controles de reproducción: pausar, reanudar, saltar, detener, bucle, mezcla, velocidad y volumen
+- Controles de reproducción: pausar, reanudar, saltar, detener, ir a un momento, bucle, mezcla, velocidad y volumen
 - Consulta de la cola y de la canción en curso
 - Mensajes de usuario en español y registro de actividad en consola y archivo
 
@@ -116,26 +120,37 @@ Cada `push` a la rama `main` ejecuta `.github/workflows/ci-cd.yml`:
 
 ### Comandos
 
+Todos los comandos menos `!help` funcionan también como comandos slash (`/play`, `/queue`...). El bot los publica al arrancar. Si no aparecen, vuelve a invitarlo con el scope `applications.commands`.
+
 | Comando | Alias | Descripción |
 |---------|-------|-------------|
-| `!play <query/url>` | `!p` | Reproduce una canción de YouTube |
+| `!play <query/url>` | `!p` | Reproduce una canción o una playlist de YouTube |
+| `!playnext <query/url>` | `!pn` | Pone la canción o playlist la primera de la cola |
+| `!search <query>` | `!buscar` | Muestra cinco resultados para elegir uno |
+| `!seek <momento>` | - | Va a un momento de la canción: `90`, `1:30` o `1:02:03` |
 | `!pause` | - | Pausa la reproducción actual |
 | `!resume` | - | Reanuda la reproducción |
 | `!skip` | `!s` | Salta a la siguiente canción |
+| `!skipto <pos>` | `!jump` | Salta a una canción de la cola. Descarta las anteriores, salvo con el bucle de cola |
 | `!stop` | - | Detiene la reproducción y limpia la cola |
 | `!queue` | `!q` | Muestra la cola actual |
 | `!nowplaying` | `!np` | Muestra la canción actual |
+| `!lyrics [canción]` | `!letra` | Muestra la letra de la canción actual o de la indicada |
 | `!repeat` | - | Añade al final de la cola la última canción que ha sonado. Si el reproductor está inactivo y la cola está vacía, la reproduce enseguida |
-| `!loop` | - | Activa o desactiva el bucle de la canción actual |
+| `!loop [canción/cola/off]` | - | Repite la canción o la cola entera. Sin argumento, activa el bucle de la canción o quita el que haya |
+| `!autoplay` | `!ap` | Activa o desactiva las canciones parecidas al acabarse la cola |
 | `!shuffle` | `!mix` | Mezcla la cola de forma aleatoria |
 | `!clear` | `!clr` | Limpia todas las canciones de la cola |
 | `!remove <pos>` | `!rm` | Elimina una canción de la cola por su posición |
+| `!move <desde> <hasta>` | `!mv` | Cambia de posición una canción de la cola |
 | `!speed <0.25-2.0>` | `!tempo` | Cambia la velocidad de reproducción |
 | `!volume <0-200>` | `!vol` | Ajusta el volumen de reproducción |
 | `!disconnect` | `!dc`, `!leave` | Desconecta el bot del canal de voz |
 | `!help` | - | Muestra la ayuda de comandos |
 
 Cada servidor recuerda su última canción, incluso si se vacía la cola o el bot sale del canal. El historial se borra al reiniciar el bot.
+
+Las playlists se cargan desde su enlace (`https://www.youtube.com/playlist?list=...`) hasta llenar la cola. Un enlace a un vídeo dentro de una playlist (`watch?v=...&list=...`) reproduce solo ese vídeo.
 
 ### Ejemplos
 
@@ -160,10 +175,16 @@ discord-music-bot/
 ├── src/
 │   └── bot/
 │       ├── __init__.py
+│       ├── audio_source.py   # Fuente de audio de FFmpeg
+│       ├── embeds.py         # Embeds de canciones y cola
+│       ├── http_client.py    # Peticiones a APIs JSON
+│       ├── lyrics.py         # Letras de LRCLIB
 │       ├── main.py           # Punto de entrada del bot
 │       ├── messages.py       # Mensajes al usuario
 │       ├── music_cog.py      # Comandos de música
+│       ├── now_playing.py    # Panel de reproducción con botones
 │       ├── queue_manager.py  # Gestión de colas
+│       ├── search_view.py    # Menú de resultados de búsqueda
 │       ├── youtube_client.py # Wrapper de yt-dlp
 │       └── utils.py          # Funciones utilitarias
 ├── .env                      # Variables de entorno (no commiteado)
@@ -247,12 +268,12 @@ Si el bot queda solo en un canal de voz, limpia la cola y se desconecta automát
 
 ## Características pendientes
 
-- [ ] Soporte para playlists
+- [x] Soporte para playlists
 - [x] Modo loop/repetición (`!loop`)
 - [x] Control de volumen (`!volume`)
 - [x] Control de velocidad (`!speed`)
 - [ ] Otros filtros de audio
-- [ ] Comandos slash (/)
+- [x] Comandos slash (/)
 - [ ] Panel web de control
 - [ ] Soporte para otras plataformas (Spotify, SoundCloud)
 

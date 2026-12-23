@@ -27,6 +27,9 @@ uv run pytest -v
 | `test_music_cog.py` | Music commands, voice checks, and playback flow |
 | `test_queue_manager.py` | Queue management and `Song` behavior |
 | `test_youtube_client.py` | `yt-dlp` integration, format selection, and FFmpeg options |
+| `test_player_features.py` | Playlists, search, seek, autoplay, lyrics and queue commands |
+| `test_views.py` | Now playing panel, search menu and embeds |
+| `test_lyrics.py` | LRCLIB lyrics search and the HTTP helper |
 | `test_utils.py` | Utility functions |
 
 ## Shared fixtures (`conftest.py`)
