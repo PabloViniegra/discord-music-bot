@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("discord_bot.music")
 
-REFRESH_SECONDS = 15.0
+REFRESH_SECONDS = 5.0
 # discord.py lets connection failures through as they are
 EDIT_ERRORS = (discord.HTTPException, aiohttp.ClientError, OSError)
 
