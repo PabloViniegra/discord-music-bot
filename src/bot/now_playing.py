@@ -56,8 +56,14 @@ class NowPlayingPanel(discord.ui.View):
         """Update the buttons and build the embed for the current state."""
         vc = self._voice_client()
         loop = self._cog.queue_manager.get_queue(self._guild_id).loop
-        self.pause_button.label = "Reanudar" if vc and vc.is_paused() else "Pausar"
+        paused = bool(vc and vc.is_paused())
+        self.pause_button.label = "Reanudar" if paused else "Pausar"
+        self.pause_button.emoji = "▶️" if paused else "⏸️"
+        self.pause_button.style = (
+            discord.ButtonStyle.success if paused else discord.ButtonStyle.primary
+        )
         self.loop_button.label = f"Bucle: {loop.value}"
+        self.loop_button.emoji = "🔂" if loop is LoopMode.SONG else "🔁"
         self.loop_button.style = (
             discord.ButtonStyle.secondary
             if loop is LoopMode.OFF
@@ -109,7 +115,7 @@ class NowPlayingPanel(discord.ui.View):
         if not self._message:
             return
         embed = self._cog.build_now_playing_embed(
-            self._guild_id, self.song, None, self._title
+            self._guild_id, self.song, None, msg.PLAYER_FINISHED
         )
         try:
             await self._message.edit(embed=embed, view=None)
@@ -139,7 +145,7 @@ class NowPlayingPanel(discord.ui.View):
             return None
         return vc
 
-    @discord.ui.button(label="Pausar", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="Pausar", emoji="⏸️", style=discord.ButtonStyle.primary)
     async def pause_button(
         self,
         interaction: discord.Interaction,
@@ -156,7 +162,7 @@ class NowPlayingPanel(discord.ui.View):
             vc.pause()
         await interaction.response.edit_message(embed=self._render(), view=self)
 
-    @discord.ui.button(label="Saltar", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Saltar", emoji="⏭️", style=discord.ButtonStyle.secondary)
     async def skip_button(
         self,
         interaction: discord.Interaction,
@@ -170,7 +176,7 @@ class NowPlayingPanel(discord.ui.View):
         self._cog.skip_current(self._guild_id, vc)
         await interaction.response.send_message(msg.get_random(msg.SKIPPED))
 
-    @discord.ui.button(label="Bucle", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Bucle", emoji="🔁", style=discord.ButtonStyle.secondary)
     async def loop_button(
         self,
         interaction: discord.Interaction,
@@ -183,7 +189,9 @@ class NowPlayingPanel(discord.ui.View):
         self._cog.queue_manager.get_queue(self._guild_id).cycle_loop()
         await interaction.response.edit_message(embed=self._render(), view=self)
 
-    @discord.ui.button(label="Ver cola", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(
+        label="Ver cola", emoji="📜", style=discord.ButtonStyle.secondary
+    )
     async def queue_button(
         self,
         interaction: discord.Interaction,

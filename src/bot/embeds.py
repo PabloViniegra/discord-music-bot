@@ -7,6 +7,8 @@ import discord
 from bot.queue_manager import GuildQueue, LoopMode, Song
 from bot.utils import format_duration, progress_bar, truncate_string
 
+MAX_TITLE_LENGTH = 256  # Discord limit
+
 
 def duration_text(seconds: int) -> str:
     """Format a song duration; live streams have none."""
@@ -21,32 +23,42 @@ def now_playing_embed(
     speed: float,
     volume: float,
     loop: LoopMode,
+    active: bool = True,
+    paused: bool = False,
+    next_song: Song | None = None,
 ) -> discord.Embed:
     """Describe the current song.
 
     Args:
         song: Current song
-        title: Embed title
+        title: Playback status, shown above the song title
         position: Elapsed seconds, or None if unknown
         speed: Playback speed multiplier
         volume: Volume percentage
         loop: Active loop mode
+        active: Whether the song is still loaded in the player
+        paused: Whether playback is paused
+        next_song: Song that will play afterwards, if any
 
     Returns:
         Embed with the song, its progress and any non-default setting
     """
+    if not active:
+        color = discord.Color.dark_grey()
+    elif paused:
+        color = discord.Color.orange()
+    else:
+        color = discord.Color.green()
+
     embed = discord.Embed(
-        title=title,
-        description=f"**[{song.title}]({song.url})**",
-        color=discord.Color.green(),
+        title=truncate_string(song.title, MAX_TITLE_LENGTH), url=song.url, color=color
     )
+    embed.set_author(name=title)
     if position is not None and song.duration:
         elapsed = min(int(position), song.duration)
-        embed.add_field(
-            name="Progreso",
-            value=f"`{progress_bar(elapsed, song.duration)}` "
-            f"{format_duration(elapsed)} / {format_duration(song.duration)}",
-            inline=False,
+        embed.description = (
+            f"`{format_duration(elapsed)} {progress_bar(elapsed, song.duration)} "
+            f"{format_duration(song.duration)}`"
         )
     else:
         embed.add_field(name="Duración", value=duration_text(song.duration))
@@ -58,8 +70,19 @@ def now_playing_embed(
         embed.add_field(name="Volumen", value=f"{volume}%")
     if loop is not LoopMode.OFF:
         embed.add_field(name="Bucle", value=loop.value.capitalize())
+    if next_song:
+        embed.add_field(
+            name="A continuación",
+            value=f"**{truncate_string(next_song.title, 80)}** "
+            f"({duration_text(next_song.duration)})",
+            inline=False,
+        )
     if song.thumbnail:
-        embed.set_thumbnail(url=song.thumbnail)
+        if active:
+            embed.set_image(url=song.thumbnail)
+        else:
+            # Finished songs stay in the chat, so they take less space
+            embed.set_thumbnail(url=song.thumbnail)
     return embed
 
 

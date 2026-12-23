@@ -175,8 +175,8 @@ class MusicCog(commands.Cog):
         Args:
             guild_id: Discord guild ID
             song: Current song
-            vc: Voice client, or None to leave out the progress
-            title: Embed title while the song is not paused
+            vc: Voice client, or None if the song is no longer playing
+            title: Playback status while the song is not paused
 
         Returns:
             Now playing embed
@@ -184,13 +184,20 @@ class MusicCog(commands.Cog):
         position: float | None = None
         if vc and isinstance(vc.source, PlaybackSource):
             position = vc.source.position
+        paused = bool(vc and vc.is_paused())
+        queue = self.queue_manager.get_queue(guild_id)
+        upcoming = queue.get_upcoming(1)
+        shows_next = vc and upcoming and queue.loop is not LoopMode.SONG
         return now_playing_embed(
             song,
-            title=msg.PLAYER_PAUSED if vc and vc.is_paused() else title,
+            title=msg.PLAYER_PAUSED if paused else title,
             position=position,
             speed=self.playback_speeds.get(guild_id, 1.0),
             volume=self.volumes.get(guild_id, 100),
-            loop=self.queue_manager.get_queue(guild_id).loop,
+            loop=queue.loop,
+            active=vc is not None,
+            paused=paused,
+            next_song=upcoming[0] if shows_next else None,
         )
 
     def _get_voice_client(self, ctx: commands.Context) -> discord.VoiceClient | None:

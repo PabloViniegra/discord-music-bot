@@ -52,11 +52,40 @@ class TestEmbeds:
         )
 
         values = fields(embed)
-        assert "01:30 / 03:00" in (values["Progreso"] or "")
+        assert (embed.description or "").startswith("`01:30 ")
+        assert (embed.description or "").endswith(" 03:00`")
         assert values["Velocidad"] == "1.5x"
         assert values["Volumen"] == "80%"
         assert values["Bucle"] == "Cola"
-        assert embed.thumbnail.url == sample_song.thumbnail
+        assert embed.author.name == "Suena"
+        assert embed.title == sample_song.title
+        assert embed.url == sample_song.url
+        assert embed.image.url == sample_song.thumbnail
+
+    @pytest.mark.parametrize(
+        ("active", "paused", "color"),
+        [
+            (True, False, discord.Color.green()),
+            (True, True, discord.Color.orange()),
+            (False, False, discord.Color.dark_grey()),
+        ],
+    )
+    def test_now_playing_look_follows_state(
+        self, sample_song: Song, active: bool, paused: bool, color: discord.Color
+    ) -> None:
+        embed = now_playing_embed(
+            sample_song,
+            title="Suena",
+            position=None,
+            speed=1.0,
+            volume=100,
+            loop=LoopMode.OFF,
+            active=active,
+            paused=paused,
+        )
+        assert embed.color == color
+        assert bool(embed.image.url) is active
+        assert bool(embed.thumbnail.url) is not active
 
     def test_live_stream_has_no_progress(self, sample_song: Song) -> None:
         sample_song.duration = 0
@@ -126,6 +155,16 @@ class TestNowPlayingPanel:
             "Ver cola",
         ]
 
+    async def test_shows_next_song_unless_it_repeats(
+        self, panel: NowPlayingPanel, sample_song: Song
+    ) -> None:
+        queue = panel._cog.queue_manager.get_queue(panel._guild_id)
+        assert "A continuación" not in fields(panel._render())
+        queue.add(sample_song)
+        assert sample_song.title in (fields(panel._render())["A continuación"] or "")
+        queue.loop = LoopMode.SONG
+        assert "A continuación" not in fields(panel._render())
+
     async def test_song_ended_while_sending(
         self, panel: NowPlayingPanel, mock_ctx: MagicMock
     ) -> None:
@@ -134,6 +173,8 @@ class TestNowPlayingPanel:
 
         message = mock_ctx.channel.send.return_value
         assert message.edit.call_args.kwargs["view"] is None
+        embed = message.edit.call_args.kwargs["embed"]
+        assert embed.author.name == msg.PLAYER_FINISHED
 
     async def test_refresh_edits_only_on_change(
         self, panel: NowPlayingPanel, mock_ctx: MagicMock
@@ -197,7 +238,8 @@ class TestNowPlayingPanel:
         vc.pause.assert_called_once()
         assert panel.pause_button.label == "Reanudar"
         embed = interaction.response.edit_message.call_args.kwargs["embed"]
-        assert embed.title == msg.PLAYER_PAUSED
+        assert embed.author.name == msg.PLAYER_PAUSED
+        assert str(panel.pause_button.emoji) == "▶️"
 
         await panel.pause_button.callback(interaction)
         vc.resume.assert_called_once()

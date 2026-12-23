@@ -92,6 +92,8 @@ SKIPPED_TO = "Saltamos a **{title}**."
 
 PLAYER_PAUSED = "En pausa"
 
+PLAYER_FINISHED = "Ha sonado"
+
 QUEUE_CLEARED = "He vaciado la cola."
 
 SONG_REMOVED = "He quitado de la cola"
